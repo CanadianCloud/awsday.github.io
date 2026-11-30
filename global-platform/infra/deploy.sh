@@ -16,11 +16,7 @@ node --input-type=module -e 'if (Number(process.versions.node.split(".")[0]) < 2
 verify_identity="$(aws sesv2 get-email-identity --region "$region" --email-identity "$AWS_DAY_MAIL_IDENTITY" --query VerifiedForSendingStatus --output text || true)"
 sending_state="$(aws sesv2 get-account --region "$region" --query '[SendingEnabled,ProductionAccessEnabled]' --output text)"
 if [[ "$verify_identity" != "True" || "$sending_state" != $'True\tTrue' ]]; then
-  if [[ -n "${AWS_DAY_CERTIFICATE_ARN:-}" ]]; then
-    echo "Verify the sender identity and enable production email sending in $region before using custom domains." >&2
-    exit 1
-  fi
-  echo "SES production email is pending in $region. The CloudFront preview can still be deployed." >&2
+  echo "SES production email is pending in $region. Verify sign-in before pointing visitor traffic here." >&2
 fi
 
 if [[ -n "${AWS_DAY_CERTIFICATE_ARN:-}" ]]; then

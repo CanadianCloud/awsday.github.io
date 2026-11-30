@@ -23,7 +23,8 @@ async function publishValidationRecords() {
   ensure(DkimAttributes?.Tokens?.length, 'Create an SES domain identity for awsday.org before publishing validation records.');
   const wanted = new Map(certificate.DomainValidationOptions.map(({ ResourceRecord }) =>
     [withoutDot(ResourceRecord.Name), ResourceRecord.Value]));
-  for (const token of DkimAttributes.Tokens) wanted.set(token + '._domainkey.awsday.org', token + '.dkim.amazonses.com.');
+  const signingZone = DkimAttributes.SigningHostedZone ?? 'dkim.amazonses.com';
+  for (const token of DkimAttributes.Tokens) wanted.set(token + '._domainkey.awsday.org', token + '.' + withoutDot(signingZone) + '.');
 
   const { HostedZones } = aws('route53', 'list-hosted-zones');
   for (const site of sites) {
