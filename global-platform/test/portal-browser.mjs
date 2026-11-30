@@ -14,6 +14,7 @@ const origin = 'https://awsday.org';
 const mailbox = [];
 const service = createService({
   admins: [adminEmail],
+  reviewEmail: adminEmail,
   loginSecret: 'browser-test-secret-at-least-thirty-two-characters',
   secureCookies: true,
   store: createMemoryStore(),
@@ -59,7 +60,7 @@ async function signIn(page, email) {
   await page.getByRole('button', { name: /send.*code/i }).click();
   const input = page.locator('input[autocomplete=one-time-code]');
   await input.waitFor();
-  const message = mailbox.findLast(mail => mail.to === email);
+  const message = mailbox.findLast(mail => mail.to === email && mail.subject.includes('sign-in code'));
   assert.ok(message, 'A login message was sent');
   await input.fill(message.body.match(/\b\d{8}\b/)[0]);
   await page.getByRole('button', { name: /verify|sign in/i }).click();
@@ -85,11 +86,26 @@ test('browser workflow from city request to participant access and published spe
   await organizer.locator('[name=slug]').fill('halifax');
   await organizer.locator('[name=name]').fill('Halifax');
   await organizer.locator('[name=country]').fill('Canada');
+  const groupUrl = 'https://www.meetup.com/halifax-aws/';
+  const leadershipNotes = 'I am listed as the lead organizer on our Meetup group.';
+  const groupField = organizer.getByLabel('User group URL', { exact: true });
+  assert.equal(await groupField.getAttribute('type'), 'url');
+  await groupField.fill(groupUrl);
+  await organizer.getByLabel('Leadership verification notes', { exact: true }).fill(leadershipNotes);
+  assert.equal(await organizer.getByText('About your community', { exact: true }).count(), 0);
   await organizer.getByRole('button', { name: /request.*site|submit.*request/i }).click();
   await organizer.getByText(/pending|under review/i).first().waitFor();
 
-  await admin.goto(origin + '/organize/?admin=1');
+  const reviewLink = origin + '/organize/?review=halifax';
+  const reviewMail = mailbox.find(message => message.to === adminEmail && message.body.includes(reviewLink));
+  assert.ok(reviewMail, 'The organizer request emailed a link to the review queue');
+  assert.ok(reviewMail.body.includes(groupUrl));
+  assert.ok(reviewMail.body.includes(leadershipNotes));
+  await admin.goto(reviewLink);
   await signIn(admin, adminEmail);
+  const selectedRequest = admin.locator('#selected-city-request');
+  await selectedRequest.locator(`a[href="${groupUrl}"]`).waitFor();
+  assert.ok((await selectedRequest.innerText()).includes(leadershipNotes));
   await admin.getByRole('button', { name: 'Approve Halifax' }).click();
   await admin.getByText('Approved', { exact: true }).waitFor();
 

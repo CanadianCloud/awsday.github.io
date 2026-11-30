@@ -51,12 +51,25 @@ function showNotice({ pk, sk, version, delivery, ...notice }, organizer) {
 }
 
 function showRequest(row, admin) {
-  const { slug, name, country, details, status, email, createdAt } = row;
-  return admin ? { slug, name, country, details, status, email, createdAt } : { slug, name, country, details, status };
+  const { slug, name, country, details, groupUrl, leadershipNotes, status, email, createdAt } = row;
+  const request = { slug, name, country, details, groupUrl, leadershipNotes, status };
+  return admin ? { ...request, email, createdAt } : request;
 }
 
-export function createService({ store, mailer, admins = [], loginSecret, secureCookies = true, publicDomain = 'awsday.org' }) {
-  const auth = createAuth({ store, mailer, admins, loginSecret, secureCookies });
+function groupPage(value) {
+  const raw = text(value, 'user group URL', 700);
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'https:' && url.hostname.includes('.') && !url.username && !url.password) return url.href;
+  } catch {
+    // Use the same field error for missing, malformed and unsupported URLs.
+  }
+  throw new Problem(400, 'Enter a valid HTTPS URL for your user group.');
+}
+
+export function createService({ store, mailer, admins = [], loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail }) {
+  const reviewer = reviewEmail ? emailAddress(reviewEmail) : '';
+  const auth = createAuth({ store, mailer, admins: reviewer ? [...admins, reviewer] : admins, loginSecret, secureCookies });
   if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]+$/i.test(publicDomain)) {
     throw new Error('PLATFORM_PUBLIC_DOMAIN must be a hostname.');
   }
@@ -91,6 +104,45 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
     return { city, guards };
   }
 
+  async function emailCityReview(row) {
+    if (!reviewer) return;
+    const pk = cityKey(row.slug);
+    const sk = `REVIEW-MAIL#${row.version}`;
+    const previous = await store.get(pk, sk);
+    if (previous?.status === 'sent' || (previous?.status === 'sending' && previous.retryAfter > Date.now())) return;
+    const version = randomUUID();
+    try {
+      await store.write({ pk, sk, version: previous?.version ?? null, item: {
+        version, status: 'sending', retryAfter: Date.now() + 60_000,
+      } });
+    } catch (error) {
+      if (error instanceof WriteConflict) return;
+      throw error;
+    }
+
+    let status = 'sent';
+    const reviewLink = new URL('/organize/', `https://${publicDomain}`);
+    reviewLink.searchParams.set('review', row.slug);
+    try {
+      await mailer.send({
+        to: reviewer,
+        subject: `AWS Day city site request: ${row.slug}.awsday.org`,
+        body: [
+          `City: ${row.name}, ${row.country}`,
+          `Requested subdomain: ${row.slug}.awsday.org`,
+          `Applicant's verified email: ${row.email}`,
+          `User group URL: ${row.groupUrl}`,
+          `Leadership verification notes:\n${row.leadershipNotes}`,
+          `Sign in to approve or decline this pending request:\n${reviewLink.href}`,
+        ].join('\n\n'),
+      });
+    } catch (error) {
+      status = 'failed';
+      console.error('Could not send AWS Day city review email', error?.name);
+    }
+    await store.write({ pk, sk, version, item: { version: randomUUID(), status } });
+  }
+
   async function requestCity(user, body) {
     const slug = citySlug(body.slug);
     if (LEGACY_CITIES.has(slug) && !user.admin) {
@@ -98,18 +150,23 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
     }
     const name = text(body.name, 'city name', 100, true);
     const country = text(body.country, 'country', 100, true);
-    const details = text(body.details, 'community details', 2000);
+    const groupUrl = groupPage(body.groupUrl);
+    const leadershipNotes = text(body.leadershipNotes, 'leadership verification note', 2000, true);
     const previous = await store.get(CITY_INDEX, slug);
     if (previous && previous.status !== 'declined') {
-      if (previous.email === user.email) return showRequest(previous, false);
+      if (previous.email === user.email) {
+        if (previous.status === 'pending' && previous.groupUrl) await emailCityReview(previous);
+        return showRequest(previous, false);
+      }
       throw new Problem(409, 'This city address is already requested or in use.');
     }
     await auth.takeLimit('city-request', user.email, 5, 86_400);
-    const row = { slug, name, country, details, email: user.email, status: 'pending', createdAt: currentTime(), version: randomUUID() };
+    const row = { slug, name, country, groupUrl, leadershipNotes, email: user.email, status: 'pending', createdAt: currentTime(), version: randomUUID() };
     await store.write(
       { pk: CITY_INDEX, sk: slug, item: row, version: previous?.version ?? null },
       { pk: userKey(user.email), sk: `REQUEST#${slug}`, item: row },
     );
+    await emailCityReview(row);
     return showRequest(row, false);
   }
 
@@ -347,8 +404,16 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
           case '/api/admin': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
             must(user.admin, 403, 'Platform administrator access is required.');
-            const requests = (await store.list(CITY_INDEX)).map((row) => showRequest(row, true))
-              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            const rows = await store.list(CITY_INDEX);
+            const requests = await Promise.all(rows.map(async (row) => {
+              const request = showRequest(row, true);
+              if (reviewer && row.status === 'pending' && row.groupUrl) {
+                const notification = await store.get(cityKey(row.slug), `REVIEW-MAIL#${row.version}`);
+                request.reviewNotificationStatus = notification?.status;
+              }
+              return request;
+            }));
+            requests.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
             return json({ data: { requests } });
           }
           case '/api/workspace': {
@@ -399,5 +464,6 @@ export async function createAwsService(env = process.env) {
   if (!table) throw new Error('PLATFORM_TABLE_NAME is required.');
   const [store, mailer] = await Promise.all([createDynamoStore(table), createSesMailer(fromEmail)]);
   const admins = (env.PLATFORM_ADMIN_EMAILS ?? '').split(',').map((value) => value.trim()).filter(Boolean);
-  return createService({ store, mailer, admins, loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN });
+  return createService({ store, mailer, admins, loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN,
+    reviewEmail: env.PLATFORM_REVIEW_EMAIL });
 }

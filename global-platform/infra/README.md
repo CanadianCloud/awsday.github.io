@@ -9,12 +9,15 @@ Use Node.js 22 or later and set these variables with the actual AWS Day administ
 ```sh
 export AWS_DAY_REGION=ca-central-1
 export AWS_DAY_ADMIN_EMAILS='admin@example.com'
+export AWS_DAY_REVIEW_EMAIL='reviewer@example.com'
 export AWS_DAY_MAIL_FROM='events@awsday.org'
 export AWS_DAY_MAIL_IDENTITY='awsday.org'
 bash infra/deploy.sh
 ```
 
 Open the `DistributionDomain` output and verify that the homepage, organizer sign-in and featured city links load. After SES is ready, sign in with the bootstrap administrator address and verify a real email code. Test a city request, approval, publication and recipient portal by using a test city before opening production traffic. The CloudFront preview serves published events at `/city/<slug>`.
+
+The review address receives new city requests and can sign in to approve or decline them. Requests include the current user group URL and the applicant's leadership verification notes.
 
 SES must verify the selected sender in the application region and have production sending access before the custom domain release. A domain identity in SES gives you DKIM records to publish in DNS. Keep the current mail records, including the records used by `info@awsday.ca`.
 

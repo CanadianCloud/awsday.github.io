@@ -5,6 +5,7 @@ project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 region="${AWS_DAY_REGION:-ca-central-1}"
 stack="${AWS_DAY_STACK:-awsday-global}"
 : "${AWS_DAY_ADMIN_EMAILS:?Set this to the bootstrap administrator email or comma-separated list.}"
+: "${AWS_DAY_REVIEW_EMAIL:?Set this to the email address that reviews city requests.}"
 : "${AWS_DAY_MAIL_FROM:?Set this to the verified AWS Day sender address.}"
 : "${AWS_DAY_MAIL_IDENTITY:?Set this to the SES verified sender email or domain identity.}"
 
@@ -57,5 +58,6 @@ aws cloudformation deploy --region "$region" --stack-name "$stack" --template-fi
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
   --parameter-overrides "ArtifactBucket=$bucket" "ArtifactKey=$key" "MailFrom=$AWS_DAY_MAIL_FROM" \
   "MailIdentity=$AWS_DAY_MAIL_IDENTITY" "AdminEmails=$AWS_DAY_ADMIN_EMAILS" \
+  "ReviewEmail=$AWS_DAY_REVIEW_EMAIL" \
   "CertificateArn=${AWS_DAY_CERTIFICATE_ARN:-}" "IncludeCaAlias=${AWS_DAY_INCLUDE_CA_ALIAS:-false}"
 aws cloudformation describe-stacks --region "$region" --stack-name "$stack" --query 'Stacks[0].Outputs' --output table

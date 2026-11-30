@@ -5,17 +5,20 @@ import { createMemoryStore } from '../platform/storage.mjs';
 
 const origin = 'http://localhost:8080';
 const adminEmail = 'admin@example.com';
+const reviewEmail = 'reviewer@example.com';
 
-function fixture() {
+function fixture({ send = async () => {} } = {}) {
   const mail = [];
+  const store = createMemoryStore();
   const service = createService({
-    store: createMemoryStore(),
-    mailer: { async send(message) { mail.push(message); } },
+    store,
+    mailer: { async send(message) { await send(message); mail.push(message); } },
     admins: [adminEmail],
+    reviewEmail,
     loginSecret: 'local-test-key-at-least-thirty-two-characters',
     secureCookies: false,
   });
-  return { mail, service };
+  return { mail, service, store };
 }
 
 function browser(service) {
@@ -57,7 +60,7 @@ function browser(service) {
 
 async function login(browser, mail, email) {
   await browser.ok('login', { email });
-  const message = mail.findLast(item => item.to === email);
+  const message = mail.findLast(item => item.to === email && item.subject.includes('sign-in code'));
   assert.ok(message, `Login instructions sent to ${email}`);
   const code = message.body.match(/\b\d{8}\b/)?.[0];
   assert.ok(code, 'Login message has an eight-digit one-time code');
@@ -67,12 +70,20 @@ async function login(browser, mail, email) {
   return code;
 }
 
+function cityRequest(slug) {
+  return {
+    slug,
+    name: slug.charAt(0).toUpperCase() + slug.slice(1),
+    country: 'Canada',
+    groupUrl: `https://www.meetup.com/${slug}-aws/`,
+    leadershipNotes: 'I am listed as the lead organizer on the group profile.',
+  };
+}
+
 async function onboard(service, mail, admin, slug) {
   const organizer = browser(service);
   await login(organizer, mail, `${slug}-organizer@example.com`);
-  const name = slug.charAt(0).toUpperCase() + slug.slice(1);
-  const request = { slug, name, country: 'Canada', details: 'A local AWS User Group.' };
-  await organizer.ok('city-request', request);
+  await organizer.ok('city-request', cityRequest(slug));
   await organizer.denied('approve-city', { slug });
   await admin.ok('approve-city', { slug });
   await organizer.ok(`workspace?slug=${slug}`);
@@ -107,12 +118,99 @@ test('one-time-code sign-in creates an HTTP-only session that logs out', async (
   const { service, mail } = fixture();
   const organizer = browser(service);
   const email = 'organizer@example.com';
-  await organizer.denied('city-request', { slug: 'halifax', name: 'Halifax', country: 'Canada' });
+  assert.equal((await organizer.denied('city-request', cityRequest('halifax'))).status, 401);
   const code = await login(organizer, mail, email);
   assert.match(JSON.stringify(await organizer.ok('me')), /organizer@example\.com/);
   await organizer.denied('verify', { email, code });
   await organizer.ok('logout', {});
-  await organizer.denied('city-request', { slug: 'halifax', name: 'Halifax', country: 'Canada' });
+  assert.equal((await organizer.denied('city-request', cityRequest('halifax'))).status, 401);
+});
+
+test('a city request requires separate leadership proof and emails it to the reviewer for a decision', async () => {
+  const { service, mail } = fixture();
+  const email = 'applicant@example.com';
+  const applicant = browser(service);
+  const reviewer = browser(service);
+  const publicVisitor = browser(service);
+  await login(applicant, mail, email);
+  const request = cityRequest('halifax');
+
+  for (const invalid of [
+    { ...request, groupUrl: undefined, details: request.groupUrl },
+    { ...request, groupUrl: 'javascript:alert(1)' },
+    { ...request, groupUrl: 'http://www.meetup.com/halifax-aws/' },
+    { ...request, groupUrl: 'https://organizer:password@www.meetup.com/halifax-aws/' },
+    { ...request, groupUrl: 'www.meetup.com/halifax-aws/' },
+    { ...request, leadershipNotes: '   ' },
+  ]) {
+    assert.equal((await applicant.denied('city-request', invalid)).status, 400);
+  }
+  assert.equal(mail.filter(message => message.to === reviewEmail).length, 0);
+
+  const pending = await applicant.ok('city-request', request);
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.groupUrl, request.groupUrl);
+  assert.equal(pending.leadershipNotes, request.leadershipNotes);
+  assert.equal((await applicant.ok('me')).requests[0].status, 'pending');
+  assert.deepEqual(await publicVisitor.ok('cities'), []);
+  await publicVisitor.denied('city?slug=halifax');
+  await applicant.denied('workspace?slug=halifax');
+  await applicant.denied('approve-city', { slug: request.slug });
+  await applicant.denied('admin');
+
+  await applicant.ok('city-request', request);
+  const notifications = mail.filter(message => message.to === reviewEmail);
+  assert.equal(notifications.length, 1);
+  for (const expected of [
+    request.name, request.country, `${request.slug}.awsday.org`, email, request.groupUrl,
+    request.leadershipNotes, `https://awsday.org/organize/?review=${request.slug}`,
+  ]) assert.ok(notifications[0].body.includes(expected), `Review email includes ${expected}`);
+
+  await login(reviewer, mail, reviewEmail);
+  const { requests } = await reviewer.ok('admin');
+  assert.equal(requests[0].email, email);
+  assert.equal(requests[0].groupUrl, request.groupUrl);
+  assert.equal(requests[0].leadershipNotes, request.leadershipNotes);
+  assert.equal((await reviewer.ok('decline-city', { slug: request.slug })).status, 'declined');
+  assert.equal((await applicant.ok('me')).requests[0].status, 'declined');
+  await applicant.denied('workspace?slug=halifax');
+});
+
+test('a failed review notification leaves the request pending and can be retried', async () => {
+  let attempts = 0;
+  const { service, mail } = fixture({
+    async send(message) {
+      if (message.to === reviewEmail && ++attempts === 1) throw new Error('Test mail service unavailable');
+    },
+  });
+  const applicant = browser(service);
+  await login(applicant, mail, 'applicant@example.com');
+  const request = { ...cityRequest('halifax'), groupUrl: 'https://lu.ma/halifax-aws' };
+  assert.equal((await applicant.ok('city-request', request)).status, 'pending');
+  assert.equal((await applicant.ok('me')).requests[0].status, 'pending');
+  assert.equal(mail.filter(message => message.to === reviewEmail).length, 0);
+  await applicant.ok('city-request', request);
+  await applicant.ok('city-request', request);
+  assert.equal(attempts, 2);
+  assert.equal(mail.filter(message => message.to === reviewEmail).length, 1);
+});
+
+test('older city requests remain available to the reviewer', async () => {
+  const { service, mail, store } = fixture();
+  const reviewer = browser(service);
+  await store.write({
+    pk: 'CITIES', sk: 'halifax', item: {
+      slug: 'halifax', name: 'Halifax', country: 'Canada',
+      details: 'Submission entered before the leadership proof form.',
+      status: 'pending', email: 'applicant@example.com',
+      createdAt: '2026-11-30T18:00:00.000Z', version: 'legacy-version',
+    },
+  });
+  await login(reviewer, mail, reviewEmail);
+  const { requests } = await reviewer.ok('admin');
+  assert.equal(requests[0].details, 'Submission entered before the leadership proof form.');
+  assert.equal(requests[0].groupUrl, undefined);
+  assert.equal((await reviewer.ok('approve-city', { slug: 'halifax' })).status, 'approved');
 });
 
 test('organizers submit city requests, then control draft and public city content after approval', async () => {
@@ -136,7 +234,11 @@ test('organizers submit city requests, then control draft and public city conten
     'Avery Organizer', 'Harbour Computing',
   ]) assert.ok(data.includes(value), `${value} is present on the public event`);
   assert.doesNotMatch(data, /chat\.whatsapp\.com|Please upload your final slides|halifax-organizer@example\.com/);
-  assert.match(JSON.stringify(await publicVisitor.ok('cities')), /halifax/);
+  const publicDirectory = JSON.stringify(await publicVisitor.ok('cities'));
+  assert.match(publicDirectory, /halifax/);
+  for (const privateValue of [cityRequest('halifax').groupUrl, cityRequest('halifax').leadershipNotes]) {
+    assert.ok(!data.includes(privateValue) && !publicDirectory.includes(privateValue), 'Leadership evidence stays private after publication.');
+  }
 
   await halifax.ok('event', { slug: 'halifax', event: { ...draftEvent(true), rsvpUrl: 'https://www.meetup.com/halifax-aws/events/123/' } });
   assert.match(JSON.stringify(await publicVisitor.ok('city?slug=halifax')), /meetup\.com\/halifax-aws/);

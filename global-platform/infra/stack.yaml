@@ -13,6 +13,10 @@ Parameters:
     Description: Verified SES domain or sender email identity in this region
   AdminEmails:
     Type: String
+  ReviewEmail:
+    Type: String
+    Default: ''
+    Description: Reviewer notified of new city requests and granted platform review access
   CertificateArn:
     Type: String
     Default: ''
@@ -116,6 +120,7 @@ Resources:
           PLATFORM_TABLE_NAME: !Ref PlatformTable
           PLATFORM_MAIL_FROM: !Ref MailFrom
           PLATFORM_ADMIN_EMAILS: !Ref AdminEmails
+          PLATFORM_REVIEW_EMAIL: !Ref ReviewEmail
           PLATFORM_LOGIN_SECRET: !Sub '{{resolve:secretsmanager:${LoginSecret}:SecretString}}'
           PLATFORM_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           PLATFORM_STAGE_HOST: auto

@@ -8,7 +8,8 @@ const params = new URLSearchParams(location.search)
 const slug = params.get('city') || ''
 const cityPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const role = Object.hasOwn(roles, params.get('role')) ? params.get('role') : ''
-const requestedPage = params.has('request') ? 'request' : params.has('admin') ? 'admin' : 'home'
+const reviewSlug = params.get('review') || ''
+const requestedPage = params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
 const statusOptions = [
   ['submitted', 'Submitted'],
   ['shortlisted', 'Shortlisted'],
@@ -25,6 +26,7 @@ const state = {
   workspace: null,
   publicInfo: null,
   admin: null,
+  reviewFocused: false,
   codeEmail: '',
   workspaceTab: 'event',
   scheduleDrafts: [],
@@ -89,6 +91,7 @@ function renderAccount() {
         control.disabled = true
         await action(() => api('logout', {}), async () => {
           state.codeEmail = ''
+          state.reviewFocused = false
           state.scheduleDrafts = []
           state.workspaceTab = 'event'
           notices.replaceChildren()
@@ -183,10 +186,13 @@ function requestForm() {
   const preview = node('p', { className: 'slug-preview', 'aria-live': 'polite' }, 'your-city.awsday.org')
   const cityRequest = form(data => action(() => api('city-request', {
     slug: value(data, 'slug').toLowerCase(),
-    name: value(data, 'name'), country: value(data, 'country'), details: value(data, 'details'),
+    name: value(data, 'name'),
+    country: value(data, 'country'),
+    groupUrl: value(data, 'groupUrl'),
+    leadershipNotes: value(data, 'leadershipNotes'),
   }), async () => {
     await refresh()
-    notify('City request submitted. Return to this portal to check its status.')
+    notify('City request submitted and pending review. Check this portal for the decision.')
   }),
   node('div', { className: 'fields two' },
     field('City name', 'name', { required: true, maxLength: 100 }),
@@ -197,9 +203,13 @@ function requestForm() {
     }),
   ),
   preview,
-  field('About your community', 'details', {
-    type: 'textarea', maxLength: 2000,
-    help: 'Include your AWS User Group link and a little about the Community Day you’re planning.',
+  field('User group URL', 'groupUrl', {
+    type: 'url', required: true, maxLength: 2048, autocomplete: 'url', spellcheck: false,
+    help: 'Use the HTTPS link to your current AWS User Group page on Meetup, Luma, or another public site.',
+  }),
+  field('Leadership verification notes', 'leadershipNotes', {
+    type: 'textarea', required: true, maxLength: 2000,
+    help: 'Tell us how we can confirm you lead or co-organize the group, such as where your name is listed on its page.',
   }),
   node('div', { className: 'row' }, button('Request city site', { type: 'submit' })))
   cityRequest.elements.namedItem('slug').addEventListener('input', event => {
@@ -217,6 +227,7 @@ function requestList(requests = []) {
         badge(item.status),
       ),
       paragraph(item.slug + '.awsday.org', 'subtle'),
+      item.status === 'pending' ? paragraph('A reviewer will verify your group leadership before you can create the city site.', 'subtle') : null,
       item.status === 'approved' ? link('Open city workspace', portalUrl(item.slug)) : null,
     ))) : null
 }
@@ -225,19 +236,20 @@ function globalView() {
   const requesting = requestedPage === 'request'
   const administering = requestedPage === 'admin'
   if (!state.me) {
-    labelAndHeading('AWS Day', requesting ? 'Bring Community Day to your city' : 'Community Day portal',
+    labelAndHeading('AWS Day', requesting ? 'Bring Community Day to your city' : administering ? 'Review city requests' : 'Community Day portal',
       requesting ? 'Request a city address for your community and get a workspace for organizing the event.'
-        : 'Work on your event, submit a session, or find information your organizers have shared.')
+        : administering ? 'Sign in as a platform administrator to review city requests.'
+          : 'Work on your event, submit a session, or find information your organizers have shared.')
     return node('div', { className: 'login-layout' },
       loginForm(),
-      state.cities.length
+      administering ? null : state.cities.length
         ? panel('Find your city', cityList(state.cities, false))
         : panel('Organizing a Community Day?', paragraph('Your city website and event tools are available once your city request is approved.', 'subtle'),
           requesting ? null : node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button secondary'))),
     )
   }
   labelAndHeading('AWS Day', requesting ? 'Request your city site' : administering ? 'City requests' : 'Your Community Days',
-    requesting ? 'Tell us who you are and where you plan to hold your event.' : null)
+    requesting ? 'Choose your city address and show us how to verify that you lead the local AWS User Group.' : null)
   const navigation = node('aside', { className: 'panel nav-panel' },
     node('nav', { 'aria-label': 'Workspace options' },
       node('a', { href: '/organize/', 'aria-current': requestedPage === 'home' ? 'page' : null }, 'Your Community Days'),
@@ -268,26 +280,42 @@ function adminPanel() {
     return panel('City review', empty('This page requires platform administrator access.'))
   }
   const requests = state.admin?.requests || []
-  const records = requests.map(item => node('article', { className: 'record stack compact' },
-    node('div', { className: 'row spread' }, node('h3', {}, item.name + ', ' + item.country), badge(item.status)),
-    paragraph(item.slug + '.awsday.org', 'subtle'),
-    labeledValue('Organizer', item.email),
-    dateLabel(item.createdAt),
-    item.details ? paragraph(item.details, 'multiline') : null,
-    item.status === 'pending' ? form((data, element, submitter) => {
-      const approving = submitter?.value !== 'decline'
-      return action(() => api(approving ? 'approve-city' : 'decline-city', { slug: item.slug }), async () => {
-        await refresh()
-        notify(approving
-          ? item.slug + '.awsday.org has been approved. Its organizer can publish the city website.'
-          : 'Request for ' + item.slug + '.awsday.org declined.')
-      })
-    }, node('div', { className: 'row' },
-      button('Approve ' + item.name, { type: 'submit', value: 'approve' }),
-      button('Decline ' + item.name, { type: 'submit', value: 'decline', className: 'button danger' }),
-    )) : null,
-  ))
-  return panel('City requests', records.length ? node('div', { className: 'record-list' }, records) : empty('There are no city requests.'))
+  const selected = requests.find(item => item.slug === reviewSlug)
+  const ordered = selected ? [selected, ...requests.filter(item => item !== selected)] : requests
+  const records = ordered.map(item => {
+    const groupUrl = externalUrl(item.groupUrl)
+    return node('article', {
+      className: 'record stack compact',
+      id: item === selected ? 'selected-city-request' : null,
+      tabIndex: item === selected ? -1 : null,
+    },
+      node('div', { className: 'row spread' }, node('h3', {}, item.name + ', ' + item.country), badge(item.status)),
+      paragraph(item.slug + '.awsday.org', 'subtle'),
+      labeledValue('Requested by', item.email),
+      dateLabel(item.createdAt),
+      groupUrl ? node('p', {}, labeledValue('User group URL',
+        node('a', { href: groupUrl, target: '_blank', rel: 'noopener noreferrer' }, item.groupUrl))) : null,
+      item.leadershipNotes ? node('p', { className: 'multiline' }, node('strong', {}, 'Leadership verification notes'), '\n', item.leadershipNotes) : null,
+      item.details ? node('p', { className: 'multiline' }, node('strong', {}, 'Older request notes'), '\n', item.details) : null,
+      item.reviewNotificationStatus === 'failed' ? paragraph('The reviewer notification email could not be sent.', 'subtle') : null,
+      item.status === 'pending' ? form((data, element, submitter) => {
+        const approving = submitter?.value !== 'decline'
+        return action(() => api(approving ? 'approve-city' : 'decline-city', { slug: item.slug }), async () => {
+          await refresh()
+          notify(approving
+            ? item.slug + '.awsday.org has been approved. Its organizer can publish the city website.'
+            : 'Request for ' + item.slug + '.awsday.org declined.')
+        })
+      }, node('div', { className: 'row' },
+        button('Approve ' + item.name, { type: 'submit', value: 'approve' }),
+        button('Decline ' + item.name, { type: 'submit', value: 'decline', className: 'button danger' }),
+      )) : null,
+    )
+  })
+  return panel('City requests',
+    reviewSlug && !selected ? empty('The linked city request could not be found.') : null,
+    records.length ? node('div', { className: 'record-list' }, records) : empty('There are no city requests.'),
+  )
 }
 
 function participantApplication(selectedRole) {
@@ -602,6 +630,13 @@ async function refresh() {
     }
     if (me?.admin && requestedPage === 'admin' && !slug) state.admin = await api('admin')
     view()
+    if (reviewSlug && me?.admin && !state.reviewFocused) {
+      const request = document.getElementById('selected-city-request')
+      if (request) {
+        request.focus()
+        state.reviewFocused = true
+      }
+    }
   } catch (error) {
     if (state.me && slug) {
       view()
