@@ -1,27 +1,31 @@
+import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { createHttpHandler } from './http.mjs';
 import { createAwsService } from './service.mjs';
 
 let application;
 
-function loadApplication() {
-  application ??= createAwsService()
-    .then(service => createHttpHandler({
-      service,
-      publicDomain: process.env.PLATFORM_PUBLIC_DOMAIN || 'awsday.org',
-      stageHost: process.env.PLATFORM_STAGE_HOST,
-    }))
-    .catch(error => {
-      application = undefined;
-      throw error;
-    });
+function loadService() {
+  application ??= createAwsService().catch(error => {
+    application = undefined;
+    throw error;
+  });
   return application;
+}
+
+function trustedOrigin(proof) {
+  const expected = Buffer.from(process.env.PLATFORM_ORIGIN_SECRET ?? '');
+  const actual = Buffer.from(proof ?? '');
+  return expected.length >= 32 && expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
 export async function handler(event) {
   try {
     const headers = new Headers(event.headers);
-    const hostname = headers.get('x-forwarded-host') ?? headers.get('host') ?? '';
+    if (!trustedOrigin(headers.get('x-awsday-origin'))) {
+      return { statusCode: 403, headers: { 'cache-control': 'no-store' }, body: 'Forbidden' };
+    }
+    const hostname = headers.get('x-awsday-host') ?? '';
     if (!/^[a-z0-9][a-z0-9.-]{0,252}$/i.test(hostname) || !event.rawPath?.startsWith('/')) {
       return { statusCode: 400, body: 'Invalid request address' };
     }
@@ -37,7 +41,13 @@ export async function handler(event) {
     const request = new Request(url, { method, headers, body });
     const viewerIp = headers.get('x-platform-client-ip');
     const clientIp = viewerIp && isIP(viewerIp) ? viewerIp : requestDetails.sourceIp;
-    const route = await loadApplication();
+    const stage = process.env.PLATFORM_STAGE_HOST;
+    const stageHost = stage === 'auto' && /^[a-z0-9-]+\.cloudfront\.net$/.test(hostname) ? hostname : stage;
+    const route = createHttpHandler({
+      service: await loadService(),
+      publicDomain: process.env.PLATFORM_PUBLIC_DOMAIN || 'awsday.org',
+      stageHost,
+    });
     const response = await route(request, { clientIp });
     const responseHeaders = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();

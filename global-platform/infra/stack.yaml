@@ -1,0 +1,225 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AWS Day global homepage and city organizer platform
+Parameters:
+  ArtifactBucket:
+    Type: String
+  ArtifactKey:
+    Type: String
+  MailFrom:
+    Type: String
+    AllowedPattern: '[^\s@]+@[^\s@]+'
+  MailIdentity:
+    Type: String
+    Description: Verified SES domain or sender email identity in this region
+  AdminEmails:
+    Type: String
+  CertificateArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]+)'
+  IncludeCaAlias:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+Conditions:
+  CustomDomains: !Not [!Equals [!Ref CertificateArn, '']]
+  ServeCa: !Equals [!Ref IncludeCaAlias, 'true']
+Resources:
+  PlatformTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+  LoginSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    Properties:
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+  OriginSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PlatformAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !GetAtt PlatformTable.Arn
+              - Effect: Allow
+                Action: ses:SendEmail
+                Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${MailIdentity}
+                Condition:
+                  StringEquals:
+                    ses:FromAddress: !Ref MailFrom
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub ${WebLog.Arn}
+  WebLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-web
+      RetentionInDays: 30
+  Web:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-web
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref ArtifactKey
+      Handler: platform/lambda.handler
+      Runtime: nodejs22.x
+      Role: !GetAtt WebRole.Arn
+      Timeout: 27
+      MemorySize: 512
+      Environment:
+        Variables:
+          PLATFORM_TABLE_NAME: !Ref PlatformTable
+          PLATFORM_MAIL_FROM: !Ref MailFrom
+          PLATFORM_ADMIN_EMAILS: !Ref AdminEmails
+          PLATFORM_LOGIN_SECRET: !Sub '{{resolve:secretsmanager:${LoginSecret}:SecretString}}'
+          PLATFORM_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+          PLATFORM_STAGE_HOST: auto
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+  HttpIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Web.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 29000
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: '$default'
+      Target: !Sub integrations/${HttpIntegration}
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: DefaultRoute
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 50
+        ThrottlingBurstLimit: 100
+  AllowHttpApi:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Web
+      Principal: apigateway.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+  ViewerHeaders:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-viewer
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Pass the verified viewer hostname and source IP to the AWS Day server.
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          const request = event.request;
+          request.headers['x-awsday-host'] = {value: request.headers.host.value};
+          request.headers['x-platform-client-ip'] = {value: event.viewer.ip};
+          return request;
+        }
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        IPV6Enabled: true
+        HttpVersion: http2and3
+        Comment: AWS Day community event sites
+        Aliases: !If
+          - CustomDomains
+          - - awsday.org
+            - www.awsday.org
+            - '*.awsday.org'
+            - !If [ServeCa, awsday.ca, !Ref 'AWS::NoValue']
+            - !If [ServeCa, www.awsday.ca, !Ref 'AWS::NoValue']
+            - awsdays.com
+            - www.awsdays.com
+            - awsday.net
+            - www.awsday.net
+          - !Ref AWS::NoValue
+        ViewerCertificate: !If
+          - CustomDomains
+          - AcmCertificateArn: !Ref CertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
+        DefaultCacheBehavior:
+          TargetOriginId: awsday-api
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          AllowedMethods: [DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT]
+          CachedMethods: [GET, HEAD]
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt ViewerHeaders.FunctionARN
+        Origins:
+          - Id: awsday-api
+            DomainName: !Sub ${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+            OriginCustomHeaders:
+              - HeaderName: x-awsday-origin
+                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 30
+Outputs:
+  DistributionId:
+    Value: !Ref Distribution
+  DistributionDomain:
+    Value: !GetAtt Distribution.DomainName
