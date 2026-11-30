@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { createHttpHandler } from '../platform/http.mjs';
+import { createMemoryStore, createService } from '../platform/service.mjs';
+
+const playwrightPath = process.env.AWS_DAY_PLAYWRIGHT_MODULE;
+const adminEmail = 'admin@example.com';
+const organizerEmail = 'organizer@example.com';
+const volunteerEmail = 'volunteer@example.com';
+const sponsorEmail = 'sponsor@example.com';
+const speakerEmail = 'speaker@example.com';
+const origin = 'https://awsday.org';
+const mailbox = [];
+const service = createService({
+  admins: [adminEmail],
+  loginSecret: 'browser-test-secret-at-least-thirty-two-characters',
+  secureCookies: true,
+  store: createMemoryStore(),
+  mailer: { async send(message) { mailbox.push(message); } },
+});
+
+const route = createHttpHandler({ service });
+const errors = [];
+
+async function makePage(browser, options) {
+  const page = await browser.newPage(options);
+  await page.route('**/*', async intercepted => {
+    const incoming = intercepted.request();
+    const url = incoming.url();
+    if (!/^https:\/\/(?:[a-z0-9-]+\.)?awsday\.org\//.test(url)) return intercepted.abort();
+    try {
+      const request = new Request(url, {
+        method: incoming.method(),
+        headers: await incoming.allHeaders(),
+        body: incoming.postDataBuffer() ?? undefined,
+      });
+      const response = await route(request, { clientIp: '127.0.0.1' });
+      await intercepted.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: Buffer.from(await response.arrayBuffer()),
+      });
+    } catch (error) {
+      errors.push(error.message);
+      await intercepted.abort();
+    }
+  });
+  page.setDefaultTimeout(8_000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    if (response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
+  });
+  return page;
+}
+
+async function signIn(page, email) {
+  await page.locator('input[type=email]').fill(email);
+  await page.getByRole('button', { name: /send.*code/i }).click();
+  const input = page.locator('input[autocomplete=one-time-code]');
+  await input.waitFor();
+  const message = mailbox.findLast(mail => mail.to === email);
+  assert.ok(message, 'A login message was sent');
+  await input.fill(message.body.match(/\b\d{8}\b/)[0]);
+  await page.getByRole('button', { name: /verify|sign in/i }).click();
+  await page.getByRole('button', { name: 'Sign out' }).waitFor();
+}
+
+test('browser workflow from city request to participant access and published speaker schedule', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST,
+  timeout: 45_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const organizer = await makePage(browser);
+  const admin = await makePage(browser);
+  const volunteer = await makePage(browser, { viewport: { width: 390, height: 844 } });
+  const sponsor = await makePage(browser);
+  const speaker = await makePage(browser);
+
+  await organizer.goto(origin);
+  await organizer.getByRole('link', { name: 'Request a city site' }).first().click();
+  await signIn(organizer, organizerEmail);
+  await organizer.locator('[name=slug]').fill('halifax');
+  await organizer.locator('[name=name]').fill('Halifax');
+  await organizer.locator('[name=country]').fill('Canada');
+  await organizer.getByRole('button', { name: /request.*site|submit.*request/i }).click();
+  await organizer.getByText(/pending|under review/i).first().waitFor();
+
+  await admin.goto(origin + '/organize/?admin=1');
+  await signIn(admin, adminEmail);
+  await admin.getByRole('button', { name: 'Approve Halifax' }).click();
+  await admin.getByText('Approved', { exact: true }).waitFor();
+
+  await organizer.goto(origin + '/organize/?city=halifax');
+  await organizer.getByLabel('Event title').fill('AWS Community Day Halifax');
+  await organizer.getByLabel(/RSVP link/i).fill('https://luma.com/halifax-aws');
+  await organizer.getByLabel('Venue name').fill('Harbour Conference Centre');
+  await organizer.locator('[name="volunteer.open"]').check();
+  await organizer.locator('[name="sponsor.open"]').check();
+  await organizer.locator('[name="speaker.open"]').check();
+  await organizer.locator('[name="volunteer.instructions"]').fill('Meet at the west door at 08:00.');
+  await organizer.locator('[name="volunteer.chatUrl"]').fill('https://chat.whatsapp.com/halifax');
+  await organizer.locator('[name="sponsor.instructions"]').fill('Sponsor setup begins at 07:30.');
+  await organizer.getByRole('button', { name: 'Publish city site' }).click();
+  await organizer.getByRole('button', { name: 'Update public site' }).waitFor();
+
+  await volunteer.goto('https://halifax.awsday.org/');
+  await volunteer.getByRole('heading', { name: 'AWS Community Day Halifax', level: 1 }).waitFor();
+  await volunteer.getByRole('link', { name: /RSVP on Luma/i }).waitFor();
+  await volunteer.getByRole('link', { name: /sign up to volunteer/i }).click();
+  await signIn(volunteer, volunteerEmail);
+  await volunteer.locator('[name=name]').fill('Val Volunteer');
+  await volunteer.locator('[name=details]').fill('I can help with registration.');
+  await volunteer.getByRole('button', { name: /apply|submit/i }).click();
+  await volunteer.getByText('Submitted', { exact: true }).waitFor();
+  assert.equal(await volunteer.getByText('Meet at the west door at 08:00.').count(), 0);
+
+  await organizer.reload();
+  await organizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
+  await organizer.getByText('Val Volunteer', { exact: true }).waitFor();
+  const review = organizer.locator('form').filter({ has: organizer.locator('select[name=status]') }).first();
+  await review.locator('select[name=status]').selectOption('approved');
+  await review.getByRole('button', { name: /save|update/i }).click();
+  await organizer.getByText('Approved', { exact: true }).first().waitFor();
+
+  await volunteer.reload();
+  await volunteer.getByText('Meet at the west door at 08:00.').waitFor();
+  assert.equal(await volunteer.locator('a[href="https://chat.whatsapp.com/halifax"]').count(), 1);
+
+  await organizer.getByRole('button', { name: 'Updates and email' }).click();
+  await organizer.getByLabel('Subject').fill('Volunteer update');
+  await organizer.getByLabel('Message', { exact: true }).fill('Registration opens at 08:30.');
+  await organizer.getByLabel('Also email approved participants in this role').check();
+  await organizer.getByRole('button', { name: 'Post update' }).click();
+  await organizer.getByText(/Update posted/).waitFor();
+  assert.ok(mailbox.some(item => item.to === volunteerEmail && item.subject.includes('Volunteer update')));
+
+  await volunteer.reload();
+  await volunteer.getByText('Registration opens at 08:30.').waitFor();
+  assert.equal(await volunteer.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  await sponsor.goto('https://halifax.awsday.org/');
+  await sponsor.getByRole('link', { name: /express sponsor interest/i }).click();
+  await signIn(sponsor, sponsorEmail);
+  await sponsor.locator('[name=name]').fill('Sam Sponsor');
+  await sponsor.locator('[name=title]').fill('Harbour Computing');
+  await sponsor.locator('[name=details]').fill('We are interested in sponsoring the conference.');
+  await sponsor.getByRole('button', { name: 'Express sponsor interest' }).click();
+  await sponsor.getByText('Submitted', { exact: true }).waitFor();
+  assert.equal(await sponsor.getByText('Sponsor setup begins at 07:30.').count(), 0);
+
+  await organizer.reload();
+  await organizer.getByRole('button', { name: 'Sponsors', exact: true }).click();
+  await organizer.getByText('Harbour Computing', { exact: true }).waitFor();
+  const sponsorship = organizer.locator('form').filter({ has: organizer.locator('select[name=status]') });
+  await sponsorship.locator('select[name=status]').selectOption('approved');
+  await sponsorship.getByRole('button', { name: 'Save review' }).click();
+  await organizer.getByText('Approved', { exact: true }).first().waitFor();
+
+  await sponsor.reload();
+  await sponsor.getByText('Sponsor setup begins at 07:30.').waitFor();
+  assert.equal(await sponsor.getByText('Registration opens at 08:30.').count(), 0);
+
+  await speaker.goto('https://halifax.awsday.org/');
+  await speaker.getByRole('link', { name: /submit a session/i }).click();
+  await signIn(speaker, speakerEmail);
+  await speaker.locator('[name=name]').fill('Alex Speaker');
+  await speaker.locator('[name=title]').fill('Getting started with cloud engineering');
+  await speaker.locator('[name=track]').fill('Main');
+  await speaker.locator('[name=details]').fill('A hands-on walkthrough of a cloud deployment.');
+  await speaker.getByRole('button', { name: 'Submit a session' }).click();
+  await speaker.getByText('Submitted', { exact: true }).waitFor();
+
+  await organizer.reload();
+  await organizer.getByRole('button', { name: 'Speaker proposals' }).click();
+  const proposal = organizer.locator('form').filter({ has: organizer.locator('input[name=score]') });
+  await proposal.locator('select[name=status]').selectOption('approved');
+  await proposal.locator('input[name=score]').fill('5');
+  await proposal.locator('textarea[name=notes]').fill('Private reviewer feedback.');
+  await proposal.getByRole('button', { name: 'Save review' }).click();
+  await organizer.getByRole('button', { name: 'Add to schedule' }).click();
+  assert.equal(await organizer.locator('[name="schedule.0.title"]').inputValue(), 'Getting started with cloud engineering');
+  assert.equal(await organizer.locator('[name="schedule.0.speaker"]').inputValue(), 'Alex Speaker');
+  await organizer.locator('[name="schedule.0.start"]').fill('09:00');
+  await organizer.locator('[name="schedule.0.end"]').fill('09:30');
+  await organizer.getByRole('button', { name: 'Update public site' }).click();
+  await organizer.getByText('City website updated.', { exact: true }).waitFor();
+
+  await speaker.reload();
+  await speaker.getByText('Approved', { exact: true }).waitFor();
+  assert.equal(await speaker.getByText('Private reviewer feedback.').count(), 0);
+  await speaker.goto('https://halifax.awsday.org/');
+  await speaker.getByRole('heading', { name: 'Getting started with cloud engineering' }).waitFor();
+  assert.deepEqual(errors, []);
+});

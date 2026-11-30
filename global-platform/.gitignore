@@ -1,0 +1,6 @@
+node_modules/
+.aws-sam/
+.release/
+coverage/
+*.zip
+*.log
