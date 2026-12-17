@@ -6,6 +6,8 @@ import { createMemoryStore, createService } from '../platform/service.mjs';
 
 const playwrightPath = process.env.AWS_DAY_PLAYWRIGHT_MODULE;
 const adminEmail = 'admin@example.com';
+const masterEmail = 'master@example.com';
+const coOrganizerEmail = 'co-organizer@example.com';
 const organizerEmail = 'organizer@example.com';
 const volunteerEmail = 'volunteer@example.com';
 const sponsorEmail = 'sponsor@example.com';
@@ -15,6 +17,7 @@ const mailbox = [];
 const service = createService({
   admins: [adminEmail],
   reviewEmail: adminEmail,
+  masterAdminEmail: masterEmail,
   loginSecret: 'browser-test-secret-at-least-thirty-two-characters',
   secureCookies: true,
   store: createMemoryStore(),
@@ -209,5 +212,44 @@ test('browser workflow from city request to participant access and published spe
   assert.equal(await speaker.getByText('Private reviewer feedback.').count(), 0);
   await speaker.goto('https://halifax.awsday.org/');
   await speaker.getByRole('heading', { name: 'Getting started with cloud engineering' }).waitFor();
+
+  const master = await makePage(browser);
+  await master.goto(origin + '/organize/');
+  await signIn(master, masterEmail);
+  await master.getByRole('link', { name: /Halifax.*Master Admin/ }).waitFor();
+  await master.getByRole('link', { name: 'Review city requests' }).click();
+  await master.getByRole('link', { name: 'Manage Halifax' }).click();
+  await master.getByRole('button', { name: 'Organizer team' }).click();
+  await master.getByRole('button', { name: 'Add Co-organizer' }).waitFor();
+  assert.equal(await master.getByRole('button', { name: /Transfer ownership/ }).count(), 0);
+
+  await organizer.getByRole('button', { name: 'Organizer team' }).click();
+  await organizer.getByLabel('Co-organizer email address').fill(coOrganizerEmail);
+  await organizer.getByRole('button', { name: 'Add Co-organizer' }).click();
+  const transfer = organizer.getByRole('button', { name: 'Transfer ownership to ' + coOrganizerEmail });
+  await transfer.waitFor();
+
+  const coOrganizer = await makePage(browser, { viewport: { width: 390, height: 844 } });
+  await coOrganizer.goto(origin + '/organize/?city=halifax');
+  await signIn(coOrganizer, coOrganizerEmail);
+  await coOrganizer.getByRole('button', { name: 'Update public site' }).waitFor();
+  await coOrganizer.getByRole('button', { name: 'Organizer team' }).click();
+  await coOrganizer.getByText('Co-organizer', { exact: true }).waitFor();
+  assert.equal(await coOrganizer.getByRole('button', { name: /Transfer ownership|Add Co-organizer|Remove Co-organizer/ }).count(), 0);
+
+  await transfer.click();
+  const dialog = organizer.getByRole('dialog', { name: 'Transfer ownership of Halifax?' });
+  assert.ok((await dialog.innerText()).includes(organizerEmail));
+  assert.ok((await dialog.innerText()).includes(coOrganizerEmail));
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await transfer.click();
+  await dialog.getByRole('button', { name: 'Confirm transfer' }).click();
+  await organizer.getByRole('heading', { name: 'Co-organizer workspace' }).waitFor();
+  assert.equal(await organizer.getByRole('button', { name: 'Add Co-organizer' }).count(), 0);
+  await coOrganizer.reload();
+  await coOrganizer.getByRole('heading', { name: 'City Owner workspace' }).waitFor();
+  await coOrganizer.getByRole('button', { name: 'Organizer team' }).click();
+  await coOrganizer.getByRole('button', { name: 'Transfer ownership to ' + organizerEmail }).waitFor();
+  assert.equal(await coOrganizer.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(errors, []);
 });

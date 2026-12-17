@@ -13,6 +13,7 @@ const service = createService({
   store: createMemoryStore(),
   mailer: { async send({ to, subject, body }) { console.log('Preview email to', to, subject, '\n' + body); } },
   admins,
+  masterAdminEmail: process.env.PLATFORM_MASTER_ADMIN_EMAIL,
   loginSecret: randomBytes(32).toString('hex'),
   secureCookies: false,
 });

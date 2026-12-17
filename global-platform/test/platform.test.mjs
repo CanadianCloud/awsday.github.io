@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { handleInvocation } from '../platform/lambda.mjs';
+import { hash } from '../platform/auth.mjs';
 import { createService } from '../platform/service.mjs';
-import { createMemoryStore } from '../platform/storage.mjs';
+import { TransactionInProgress, createMemoryStore } from '../platform/storage.mjs';
 
 const origin = 'http://localhost:8080';
 const adminEmail = 'admin@example.com';
 const reviewEmail = 'reviewer@example.com';
+const masterAdminEmail = 'master@example.com';
 
 function fixture({ send = async () => {} } = {}) {
   const mail = [];
@@ -15,6 +18,7 @@ function fixture({ send = async () => {} } = {}) {
     mailer: { async send(message) { await send(message); mail.push(message); } },
     admins: [adminEmail],
     reviewEmail,
+    masterAdminEmail,
     loginSecret: 'local-test-key-at-least-thirty-two-characters',
     secureCookies: false,
   });
@@ -268,6 +272,261 @@ test('a city owner can add and remove a co-organizer without transferring owners
   await organizer.ok('team', { slug: 'halifax', email, action: 'remove' });
   await colleague.denied('event', { slug: 'halifax', event: draftEvent() });
   assert.match(JSON.stringify(await colleague.ok('city?slug=halifax')), /AWS Community Day Halifax/);
+});
+
+test('the verified Master Admin can work across cities while reviewers have only their own memberships', async () => {
+  const { service, mail } = fixture();
+  const master = browser(service);
+  const reviewer = browser(service);
+  const applicant = browser(service);
+  await login(master, mail, masterAdminEmail);
+  await login(reviewer, mail, reviewEmail);
+  await login(applicant, mail, 'applicant@example.com');
+  await applicant.ok('city-request', cityRequest('halifax'));
+  assert.equal((await master.ok('admin')).requests[0].status, 'pending');
+  await master.ok('approve-city', { slug: 'halifax' });
+  await onboard(service, mail, reviewer, 'calgary');
+
+  const profile = await master.ok('me');
+  assert.equal(profile.masterAdmin, true);
+  assert.equal(profile.admin, true);
+  assert.deepEqual(profile.cities.map(city => city.slug).sort(), ['calgary', 'halifax']);
+  assert.ok(profile.cities.every(city => city.organizer && !city.owner));
+  assert.equal((await reviewer.ok('me')).masterAdmin, false);
+  assert.deepEqual((await reviewer.ok('me')).cities, []);
+  await reviewer.denied('workspace?slug=calgary');
+  await reviewer.denied('event', { slug: 'halifax', event: draftEvent(), masterAdmin: true });
+  await reviewer.denied('team', { slug: 'halifax', action: 'add', email: reviewEmail, masterAdmin: true });
+
+  const workspace = await master.ok('workspace?slug=halifax');
+  assert.equal(workspace.masterAdmin, true);
+  assert.equal(workspace.owner, false);
+  assert.equal(workspace.canManageTeam, true);
+  assert.deepEqual(workspace.team, [{ email: 'applicant@example.com', role: 'owner' }]);
+  await master.ok('event', { slug: 'halifax', event: draftEvent(true) });
+  const volunteer = await reviewer.ok('apply', { slug: 'halifax', role: 'volunteer', name: 'Reviewer' });
+  await master.ok('review', { slug: 'halifax', id: volunteer.id, status: 'approved', notes: 'Private' });
+  assert.equal((await master.ok('workspace?slug=halifax')).applications[0].notes, 'Private');
+  assert.equal((await reviewer.ok('workspace?slug=halifax')).applications[0].notes, undefined);
+  await master.ok('team', { slug: 'calgary', action: 'add', email: reviewEmail });
+  await master.ok('team', {
+    slug: 'calgary', action: 'transfer', email: reviewEmail,
+    ownershipVersion: (await master.ok('workspace?slug=calgary')).ownershipVersion,
+  });
+  assert.equal((await reviewer.ok('workspace?slug=calgary')).owner, true);
+  assert.equal((await master.ok('workspace?slug=calgary')).owner, false);
+});
+
+test('ownership transfers only to an existing city Co-organizer, keeping the original application private', async () => {
+  const { service, mail } = fixture();
+  const admin = browser(service);
+  const colleague = browser(service);
+  const email = 'colleague@example.com';
+  const outgoing = 'halifax-organizer@example.com';
+  await login(admin, mail, adminEmail);
+  const owner = await onboard(service, mail, admin, 'halifax');
+  const other = await onboard(service, mail, admin, 'calgary');
+  await login(colleague, mail, email);
+  const { ownershipVersion } = await owner.ok('workspace?slug=halifax');
+  assert.ok(ownershipVersion);
+  const transfer = { slug: 'halifax', action: 'transfer', email, ownershipVersion };
+  await other.ok('team', { slug: 'calgary', email, action: 'add' });
+  await owner.denied('team', transfer);
+  await owner.denied('team', { ...transfer, email: outgoing });
+  await owner.ok('team', { slug: 'halifax', email, action: 'add' });
+  await colleague.denied('team', transfer);
+  await admin.denied('team', transfer);
+  await owner.denied('team', { ...transfer, ownershipVersion: undefined });
+  const team = await owner.ok('team', transfer);
+  assert.deepEqual(team, [{ email, role: 'owner' }, { email: outgoing, role: 'organizer' }]);
+  assert.deepEqual(await owner.ok('team', transfer), team);
+  const previous = await owner.ok('workspace?slug=halifax');
+  assert.equal(previous.organizer, true);
+  assert.equal(previous.owner, false);
+  assert.equal(previous.canManageTeam, false);
+  assert.equal(previous.ownershipVersion, undefined);
+  const current = await colleague.ok('workspace?slug=halifax');
+  assert.equal(current.owner, true);
+  assert.equal(current.canManageTeam, true);
+  assert.notEqual(current.ownershipVersion, ownershipVersion);
+  assert.equal((await colleague.ok('workspace?slug=calgary')).owner, false);
+  assert.equal((await colleague.ok('me')).cities.find(city => city.slug === 'halifax').owner, true);
+  assert.deepEqual((await colleague.ok('me')).requests, []);
+  assert.equal((await owner.ok('me')).cities[0].owner, false);
+  assert.equal((await owner.ok('me')).requests[0].status, 'approved');
+  assert.equal((await admin.ok('admin')).requests.find(row => row.slug === 'halifax').email, outgoing);
+  await owner.ok('event', { slug: 'halifax', event: draftEvent() });
+  await owner.denied('team', { slug: 'halifax', action: 'remove', email });
+  await colleague.ok('team', { slug: 'halifax', action: 'remove', email: outgoing });
+  assert.deepEqual((await owner.ok('me')).cities, []);
+  assert.equal((await owner.ok('me')).requests[0].status, 'approved');
+  await owner.denied('workspace?slug=halifax');
+  await owner.denied('team', transfer);
+  await owner.denied('event', { slug: 'halifax', event: draftEvent() });
+  await colleague.ok('team', { slug: 'halifax', action: 'add', email: outgoing });
+  await colleague.ok('team', { ...transfer, email: outgoing, ownershipVersion: current.ownershipVersion });
+  assert.equal((await owner.ok('me')).cities[0].owner, true);
+  assert.equal((await owner.denied('team', transfer)).status, 409);
+});
+
+test('a competing transfer or team removal cannot create a second owner or retain stale authority', async () => {
+  const { service, mail, store } = fixture();
+  const admin = browser(service);
+  await login(admin, mail, adminEmail);
+  const owner = await onboard(service, mail, admin, 'halifax');
+  const slug = 'halifax';
+  for (const email of ['first@example.com', 'second@example.com']) {
+    await owner.ok('team', { slug, action: 'add', email });
+  }
+  const { ownershipVersion } = await owner.ok('workspace?slug=halifax');
+  const transfer = { slug, action: 'transfer', ownershipVersion, email: 'first@example.com' };
+  const write = store.write;
+  let beforeCommit = async () => {
+    await owner.ok('team', { slug, action: 'remove', email: transfer.email });
+  };
+  store.write = async (...writes) => {
+    if (beforeCommit && writes.some(row => row.pk === 'CITIES')) {
+      const action = beforeCommit;
+      beforeCommit = null;
+      await action();
+    }
+    return write(...writes);
+  };
+  assert.equal((await owner.denied('team', transfer)).status, 409);
+  assert.equal((await owner.ok('workspace?slug=halifax')).owner, true);
+  await owner.ok('team', { slug, action: 'add', email: transfer.email });
+  beforeCommit = async () => owner.ok('team', { ...transfer, email: 'second@example.com' });
+  assert.equal((await owner.denied('team', transfer)).status, 409);
+  const team = (await owner.ok('workspace?slug=halifax')).team;
+  assert.deepEqual(team.filter(member => member.role === 'owner'), [{ email: 'second@example.com', role: 'owner' }]);
+  assert.equal(team.filter(member => member.role === 'organizer').length, 2);
+  assert.equal((await owner.ok('me')).cities[0].owner, false);
+
+  const second = browser(service);
+  await login(second, mail, 'second@example.com');
+  const version = (await second.ok('workspace?slug=halifax')).ownershipVersion;
+  beforeCommit = async () => second.ok('team', { ...transfer, ownershipVersion: version });
+  const staleEdit = await second.denied('team', { slug, action: 'add', email: 'late@example.com' });
+  assert.equal(staleEdit.status, 409);
+  const finalTeam = (await second.ok('workspace?slug=halifax')).team;
+  assert.equal(finalTeam.find(member => member.role === 'owner').email, 'first@example.com');
+  assert.ok(!finalTeam.some(member => member.email === 'late@example.com'));
+});
+
+function approvedCityEvent(changes) {
+  return {
+    operation: 'registerApprovedCity',
+    params: {
+      id: 'c179adb9-5303-4593-beeb-ed064420640e', citySlug: 'halifax', cityName: 'Halifax',
+      email: 'Owner@example.com', createdAt: '2026-11-23T15:12:00.000Z', ...changes,
+    },
+  };
+}
+
+test('direct app approval grants one workspace and retries preserve transferred ownership', async () => {
+  const { service, mail, store } = fixture();
+  const slug = 'a'.repeat(63);
+  const invoke = () => handleInvocation(approvedCityEvent({ citySlug: slug }), async () => service);
+  const success = { data: { registered: true } };
+  assert.deepEqual(await Promise.all([invoke(), invoke()]), [success, success]);
+  const original = await store.get('CITIES', slug);
+  assert.equal(original.ownerEmail, 'owner@example.com');
+  assert.equal(original.createdAt, approvedCityEvent().params.createdAt);
+  assert.equal(mail.length, 0);
+  const owner = browser(service);
+  const successor = browser(service);
+  const master = browser(service);
+  const email = 'successor@example.com';
+  await login(owner, mail, 'owner@example.com');
+  await login(successor, mail, email);
+  await login(master, mail, masterAdminEmail);
+  assert.equal((await owner.ok('me')).cities[0].owner, true);
+  assert.deepEqual((await owner.ok('me')).requests, []);
+  assert.equal((await master.ok('me')).cities[0].slug, slug);
+  assert.deepEqual(await owner.ok('cities'), []);
+  await owner.ok('team', { slug, action: 'add', email });
+  const { ownershipVersion } = await owner.ok('workspace?slug=' + slug);
+  await owner.ok('team', { slug, action: 'transfer', email, ownershipVersion });
+  assert.deepEqual(await invoke(), success);
+  assert.equal((await owner.ok('me')).cities[0].owner, false);
+  assert.equal((await successor.ok('me')).cities[0].owner, true);
+  await successor.ok('team', { slug, action: 'remove', email: original.email });
+  const changed = await store.get('CITIES', slug);
+  assert.deepEqual(await invoke(), success);
+  assert.deepEqual(await store.get('CITIES', slug), changed);
+  assert.deepEqual((await owner.ok('me')).cities, []);
+  await owner.denied('workspace?slug=' + slug);
+  assert.deepEqual((await successor.ok('workspace?slug=' + slug)).team, [{ email, role: 'owner' }]);
+  await successor.ok('event', { slug, event: draftEvent(true) });
+  assert.equal((await owner.ok('cities'))[0].slug, slug);
+});
+
+test('direct app approval validates the request and never overwrites another claim or team entry', async () => {
+  const { service, mail, store } = fixture();
+  const invoke = changes => handleInvocation(approvedCityEvent(changes), async () => service);
+  for (const changes of [
+    { id: '' }, { cityName: '' }, { cityName: 'Ottawa\nExample' }, { email: 'invalid' }, { createdAt: 'yesterday' },
+    ...['a'.repeat(64), 'app', 'auth', 'portal', 'xn--city', 'city-', 'invalid.city'].map(citySlug => ({ citySlug })),
+  ]) {
+    const { error } = await invoke(changes);
+    assert.equal(error.status, 400);
+    assert.equal(error.code, 'invalid_input');
+  }
+  assert.equal((await invoke({ citySlug: 'toronto' })).error.code, 'city_conflict');
+  assert.deepEqual(await store.list('CITIES'), []);
+  assert.equal((await invoke({ citySlug: 'x' })).data.registered, true);
+  const collision = await invoke({ id: 'other', citySlug: 'x', email: 'other@example.com' });
+  assert.equal(collision.error.status, 409);
+  assert.equal(collision.error.code, 'city_conflict');
+  assert.deepEqual(await store.list('USER#' + hash('other@example.com')), []);
+  const applicant = browser(service);
+  await login(applicant, mail, 'owner@example.com');
+  await applicant.ok('city-request', cityRequest('halifax'));
+  assert.equal((await invoke()).error.code, 'city_conflict');
+  assert.equal((await store.get('CITIES', 'halifax')).status, 'pending');
+  const pk = 'USER#' + hash('owner@example.com');
+  await store.write({ pk, sk: 'TEAM#ottawa', item: { role: 'organizer', slug: 'ottawa' } });
+  assert.equal((await invoke({ citySlug: 'ottawa' })).error.status, 409);
+  assert.equal(await store.get('CITIES', 'ottawa'), null);
+  assert.equal((await store.get(pk, 'TEAM#ottawa')).role, 'organizer');
+});
+
+test('an in-flight registration does not report a definitive address conflict', async () => {
+  const { service, store } = fixture();
+  const write = store.write;
+  const invoke = () => handleInvocation(approvedCityEvent(), async () => service);
+  store.write = async () => { throw new TransactionInProgress(); };
+  assert.equal((await invoke()).error.status, 503);
+  store.write = write;
+  assert.equal((await invoke()).data.registered, true);
+});
+
+test('HTTP and mixed Lambda envelopes cannot trigger internal city registration', async t => {
+  const { service, store, mail } = fixture();
+  const event = approvedCityEvent();
+  const previousSecret = process.env.PLATFORM_ORIGIN_SECRET;
+  process.env.PLATFORM_ORIGIN_SECRET = 'test-origin-secret-with-at-least-32-characters';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.PLATFORM_ORIGIN_SECRET;
+    else process.env.PLATFORM_ORIGIN_SECRET = previousSecret;
+  });
+  const http = {
+    rawPath: '/api/registerApprovedCity', body: JSON.stringify(event),
+    requestContext: { http: { method: 'POST', sourceIp: '127.0.0.1' } },
+    headers: {
+      'x-awsday-host': 'awsday.org', 'x-awsday-origin': process.env.PLATFORM_ORIGIN_SECRET,
+      origin: 'https://awsday.org', 'content-type': 'application/json',
+    },
+  };
+  for (const extra of [{ ...http }, { headers: {} }, { requestContext: {} }, { other: true }]) {
+    const result = await handleInvocation({ ...event, ...extra }, async () => assert.fail('No service access allowed'));
+    assert.equal(result.error.status, 400);
+  }
+  assert.equal((await handleInvocation(http, async () => service)).statusCode, 401);
+  const master = browser(service);
+  await login(master, mail, masterAdminEmail);
+  assert.equal((await master.denied('registerApprovedCity', event)).status, 404);
+  assert.deepEqual(await store.list('CITIES'), []);
 });
 
 test('volunteers, sponsors and speakers apply, see approval details, and receive role updates', async () => {

@@ -120,6 +120,9 @@ fieldset > legend { padding-inline: .4rem; }
 .record time { color: var(--muted); font-size: .9rem; }
 .review-form { border-top: 1px solid var(--border); padding-top: 1rem; }
 .record-list { display: grid; gap: .75rem; }
+.team-member, .city-list a { overflow-wrap: anywhere; }
+.transfer-dialog { width: min(31rem, calc(100% - 2rem)); color: var(--dark); }
+.transfer-dialog::backdrop { background: rgb(10 39 29 / 55%); }
 
 @media (max-width: 54rem) {
   .layout, .login-layout { grid-template-columns: 1fr; }

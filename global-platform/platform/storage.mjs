@@ -1,4 +1,5 @@
 export class WriteConflict extends Error {}
+export class TransactionInProgress extends WriteConflict {}
 
 export function createMemoryStore() {
   const rows = new Map();
@@ -97,9 +98,9 @@ export async function createDynamoStore(tableName) {
         }
       } catch (error) {
         const conditionalWrite = error.name === 'ConditionalCheckFailedException';
-        const transactionConflict = error.name === 'TransactionCanceledException'
-          && error.CancellationReasons?.some(({ Code }) => ['ConditionalCheckFailed', 'TransactionConflict'].includes(Code));
-        if (conditionalWrite || transactionConflict) throw new WriteConflict();
+        const reasons = error.name === 'TransactionCanceledException' ? error.CancellationReasons ?? [] : [];
+        if (reasons.some(({ Code }) => Code === 'TransactionConflict')) throw new TransactionInProgress();
+        if (conditionalWrite || reasons.some(({ Code }) => Code === 'ConditionalCheckFailed')) throw new WriteConflict();
         throw error;
       }
     },

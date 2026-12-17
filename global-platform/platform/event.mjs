@@ -32,12 +32,21 @@ function list(value, label, limit, map) {
 }
 
 export function citySlug(value) {
-  if (typeof value !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(value)) {
+  if (typeof value !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value)) {
     throw new Problem(400, 'Use a city address with lowercase letters, numbers and hyphens.');
   }
   const reserved = ['www', 'api', 'admin', 'mail', 'smtp', 'portal', 'app', 'autodiscover', 'autoconfig', 'static', 'assets', 'cdn', 'status', 'account'];
   if (reserved.includes(value)) throw new Problem(400, 'Choose a different city address.');
   return value;
+}
+
+// Match the app's infrastructure reservations without locking existing city
+// teams out of workspaces created before these names were protected.
+export function newCitySlug(value) {
+  const slug = citySlug(value);
+  const reserved = ['auth', 'dev', 'dns', 'ftp', 'help', 'ns1', 'ns2', 'sso', 'support', 'test'];
+  if (reserved.includes(slug) || slug.startsWith('xn--')) throw new Problem(400, 'Choose a different city address.');
+  return slug;
 }
 
 export function emailAddress(value) {
