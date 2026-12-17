@@ -9,11 +9,16 @@ const codeCooldown = 45;
 export const hash = (value) => createHash('sha256').update(value).digest('hex');
 export const seconds = () => Math.floor(Date.now() / 1000);
 
-export function createAuth({ store, mailer, admins, loginSecret, secureCookies }) {
+export function createAuth({ store, mailer, admins, masterAdminEmail, loginSecret, secureCookies }) {
   if (typeof loginSecret !== 'string' || Buffer.byteLength(loginSecret) < 32) {
     throw new Error('PLATFORM_LOGIN_SECRET must contain at least 32 bytes.');
   }
   const adminAddresses = new Set(admins.map(emailAddress));
+  const masterAddress = masterAdminEmail ? emailAddress(masterAdminEmail) : null;
+  function identity(email) {
+    const masterAdmin = email === masterAddress;
+    return { email, masterAdmin, admin: masterAdmin || adminAddresses.has(email) };
+  }
   const cookieName = secureCookies ? '__Host-awsday' : 'awsday_session';
   const cookie = (value, age) => `${cookieName}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const tokenFor = (request) => request.headers.get('cookie')?.split(';').map((value) => value.trim())
@@ -107,7 +112,7 @@ export function createAuth({ store, mailer, admins, loginSecret, secureCookies }
           { pk, sk, version: record.version },
           { pk: 'SESSION', sk: hash(token), version: null, item: { email, expiresAt: seconds() + sessionLifetime } },
         );
-        return { user: { email, admin: adminAddresses.has(email) }, cookie: cookie(token, sessionLifetime) };
+        return { user: identity(email), cookie: cookie(token, sessionLifetime) };
       }
     } catch (error) {
       if (!(error instanceof WriteConflict)) throw error;
@@ -120,7 +125,7 @@ export function createAuth({ store, mailer, admins, loginSecret, secureCookies }
     if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
     const record = await store.get('SESSION', hash(token));
     return (record && record.expiresAt > seconds())
-      ? { email: record.email, admin: adminAddresses.has(record.email) }
+      ? identity(record.email)
       : null;
   }
 

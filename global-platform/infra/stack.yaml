@@ -13,6 +13,11 @@ Parameters:
     Description: Verified SES domain or sender email identity in this region
   AdminEmails:
     Type: String
+  MasterAdminEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|[^@,\s]+@[^@,\s]+\.[^@,\s]+)'
+    Description: Single verified account with access to all city workspaces and requests
   ReviewEmail:
     Type: String
     Default: ''
@@ -120,6 +125,7 @@ Resources:
           PLATFORM_TABLE_NAME: !Ref PlatformTable
           PLATFORM_MAIL_FROM: !Ref MailFrom
           PLATFORM_ADMIN_EMAILS: !Ref AdminEmails
+          PLATFORM_MASTER_ADMIN_EMAIL: !Ref MasterAdminEmail
           PLATFORM_REVIEW_EMAIL: !Ref ReviewEmail
           PLATFORM_LOGIN_SECRET: !Sub '{{resolve:secretsmanager:${LoginSecret}:SecretString}}'
           PLATFORM_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'

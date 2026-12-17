@@ -6,7 +6,7 @@ import { eventEditor } from './event-editor.js'
 
 const params = new URLSearchParams(location.search)
 const slug = params.get('city') || ''
-const cityPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const cityPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const role = Object.hasOwn(roles, params.get('role')) ? params.get('role') : ''
 const reviewSlug = params.get('review') || ''
 const requestedPage = params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
@@ -161,12 +161,22 @@ function loginForm() {
   )
 }
 
+function cityRole(city) {
+  if (city.owner) return 'City Owner'
+  if (state.me?.masterAdmin) return 'Master Admin'
+  return city.organizer ? 'Co-organizer' : ''
+}
+
 function cityList(cities, signedIn) {
   if (!cities.length) return null
   return node('ul', { className: 'city-list' }, cities.map(city =>
     node('li', {}, node('a', { href: signedIn ? portalUrl(city.slug) : viewCityUrl(city.slug) },
       node('strong', {}, city.name),
-      node('span', { className: 'subtle' }, city.country + (city.organizer ? ' · Organizer' : '')),
+      node('span', { className: 'subtle' }, [
+        city.country,
+        signedIn && state.me.masterAdmin && city.slug + '.awsday.org',
+        signedIn && cityRole(city),
+      ].filter(Boolean).join(' · ')),
     ))))
 }
 
@@ -198,7 +208,7 @@ function requestForm() {
     field('City name', 'name', { required: true, maxLength: 100 }),
     field('Country or region', 'country', { required: true, maxLength: 100 }),
     field('City address prefix', 'slug', {
-      pattern: '[a-z0-9]+(?:-[a-z0-9]+)*', minLength: 2, maxLength: 48, required: true, full: true,
+      pattern: '[a-z0-9][a-z0-9\\-]{0,61}[a-z0-9]', minLength: 2, maxLength: 63, required: true, full: true,
       autocapitalize: 'off', spellcheck: false, help: 'Use lowercase letters, numbers or hyphens.',
     }),
   ),
@@ -223,12 +233,13 @@ function requestList(requests = []) {
   return requests.length ? node('div', { className: 'record-list' }, requests.map(item =>
     node('article', { className: 'record stack compact' },
       node('div', { className: 'row spread' },
-        node('h3', {}, item.name + ', ' + item.country),
+        node('h3', {}, [item.name, item.country].filter(Boolean).join(', ')),
         badge(item.status),
       ),
       paragraph(item.slug + '.awsday.org', 'subtle'),
       item.status === 'pending' ? paragraph('A reviewer will verify your group leadership before you can create the city site.', 'subtle') : null,
-      item.status === 'approved' ? link('Open city workspace', portalUrl(item.slug)) : null,
+      item.status === 'approved' && state.me.cities.some(city => city.slug === item.slug && city.organizer)
+        ? link('Open city workspace', portalUrl(item.slug)) : null,
     ))) : null
 }
 
@@ -248,13 +259,16 @@ function globalView() {
           requesting ? null : node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button secondary'))),
     )
   }
-  labelAndHeading('AWS Day', requesting ? 'Request your city site' : administering ? 'City requests' : 'Your Community Days',
+  const master = state.me.masterAdmin
+  const homeLabel = master ? 'All city workspaces' : 'Your Community Days'
+  labelAndHeading(master ? 'AWS Day · Master Admin' : 'AWS Day', requesting ? 'Request your city site' : administering ? 'City requests' : homeLabel,
     requesting ? 'Choose your city address and show us how to verify that you lead the local AWS User Group.' : null)
   const navigation = node('aside', { className: 'panel nav-panel' },
     node('nav', { 'aria-label': 'Workspace options' },
-      node('a', { href: '/organize/', 'aria-current': requestedPage === 'home' ? 'page' : null }, 'Your Community Days'),
-      node('a', { href: '/organize/?request=1', 'aria-current': requesting ? 'page' : null }, 'Request a city site'),
+      node('a', { href: '/organize/', 'aria-current': requestedPage === 'home' ? 'page' : null }, homeLabel),
       state.me.admin ? node('a', { href: '/organize/?admin=1', 'aria-current': administering ? 'page' : null }, 'Review city requests') : null,
+      master ? link('All subdomain applications', 'https://app.awsday.org/') : null,
+      node('a', { href: '/organize/?request=1', 'aria-current': requesting ? 'page' : null }, 'Request a city site'),
     ),
   )
   const contents = node('div', { className: 'stack' })
@@ -262,6 +276,9 @@ function globalView() {
     contents.append(panel('Your city and community', requestForm()))
   } else if (administering) {
     contents.append(adminPanel())
+  } else if (master) {
+    const cities = state.me.cities || []
+    contents.append(panel('Approved cities', cityList(cities, true) || empty('No city sites have been approved yet.')))
   } else {
     contents.append(panel('Your event workspaces',
       cityList(state.me.cities || [], true) || empty('Once you’ve joined a city as an organizer or participant, it will appear here.'),
@@ -281,15 +298,16 @@ function adminPanel() {
   }
   const requests = state.admin?.requests || []
   const selected = requests.find(item => item.slug === reviewSlug)
-  const ordered = selected ? [selected, ...requests.filter(item => item !== selected)] : requests
-  const records = ordered.map(item => {
+  const pending = requests.filter(item => item.status === 'pending')
+  const reviewed = requests.filter(item => item.status !== 'pending')
+  function requestRecord(item) {
     const groupUrl = externalUrl(item.groupUrl)
     return node('article', {
       className: 'record stack compact',
       id: item === selected ? 'selected-city-request' : null,
       tabIndex: item === selected ? -1 : null,
     },
-      node('div', { className: 'row spread' }, node('h3', {}, item.name + ', ' + item.country), badge(item.status)),
+      node('div', { className: 'row spread' }, node('h3', {}, [item.name, item.country].filter(Boolean).join(', ')), badge(item.status)),
       paragraph(item.slug + '.awsday.org', 'subtle'),
       labeledValue('Requested by', item.email),
       dateLabel(item.createdAt),
@@ -298,12 +316,13 @@ function adminPanel() {
       item.leadershipNotes ? node('p', { className: 'multiline' }, node('strong', {}, 'Leadership verification notes'), '\n', item.leadershipNotes) : null,
       item.details ? node('p', { className: 'multiline' }, node('strong', {}, 'Older request notes'), '\n', item.details) : null,
       item.reviewNotificationStatus === 'failed' ? paragraph('The reviewer notification email could not be sent.', 'subtle') : null,
+      state.me.masterAdmin && item.status === 'approved' ? link('Manage ' + item.name, portalUrl(item.slug)) : null,
       item.status === 'pending' ? form((data, element, submitter) => {
         const approving = submitter?.value !== 'decline'
         return action(() => api(approving ? 'approve-city' : 'decline-city', { slug: item.slug }), async () => {
           await refresh()
           notify(approving
-            ? item.slug + '.awsday.org has been approved. Its organizer can publish the city website.'
+            ? item.slug + '.awsday.org has been approved. The City Owner can now publish the event.'
             : 'Request for ' + item.slug + '.awsday.org declined.')
         })
       }, node('div', { className: 'row' },
@@ -311,10 +330,12 @@ function adminPanel() {
         button('Decline ' + item.name, { type: 'submit', value: 'decline', className: 'button danger' }),
       )) : null,
     )
-  })
-  return panel('City requests',
+  }
+  return node('div', { className: 'stack' },
     reviewSlug && !selected ? empty('The linked city request could not be found.') : null,
-    records.length ? node('div', { className: 'record-list' }, records) : empty('There are no city requests.'),
+    panel(pending.length + ' awaiting approval',
+      pending.length ? node('div', { className: 'record-list' }, pending.map(requestRecord)) : empty('All caught up. No requests are waiting for review.')),
+    reviewed.length ? panel('Reviewed requests', node('div', { className: 'record-list' }, reviewed.map(requestRecord))) : null,
   )
 }
 
@@ -475,37 +496,80 @@ function communicationPanel(workspace) {
   )
 }
 
+function confirmTransfer(workspace, owner, recipient) {
+  const dialog = node('dialog', {
+    className: 'transfer-dialog panel',
+    'aria-labelledby': 'transfer-title',
+    'aria-describedby': 'transfer-description',
+    onclose() { dialog.remove() },
+  })
+  const cancel = button('Cancel', { className: 'button quiet', autofocus: true, onclick: () => dialog.close() })
+  const confirm = button('Confirm transfer', { type: 'submit' })
+  dialog.append(form(async () => {
+    cancel.disabled = true
+    dialog.oncancel = event => event.preventDefault()
+    await action(async () => {
+      try {
+        await api('team', { slug, action: 'transfer', email: recipient.email, ownershipVersion: workspace.ownershipVersion })
+      } finally {
+        dialog.close()
+        await refresh()
+      }
+    }, () => notify(recipient.email + ' is now the City Owner of ' + workspace.city.name + '.'))
+  },
+  node('h2', { id: 'transfer-title' }, 'Transfer ownership of ' + workspace.city.name + '?'),
+  node('p', { id: 'transfer-description' },
+    node('strong', {}, recipient.email), ' will become the sole City Owner of ', workspace.city.slug, '.awsday.org. ',
+    node('strong', {}, owner.email), ' will become a Co-organizer.',
+  ),
+  node('div', { className: 'row end' }, cancel, confirm)))
+  content.append(dialog)
+  dialog.showModal()
+}
+
 function teamPanel(workspace) {
-  const members = (workspace.team || []).map(member => node('article', { className: 'record row spread' },
-    node('div', { className: 'stack compact' },
+  const team = workspace.team || []
+  const owner = team.find(member => member.role === 'owner')
+  const canManage = workspace.canManageTeam ?? workspace.owner
+  const members = team.map(member => node('article', { className: 'record row spread' },
+    node('div', { className: 'team-member' },
       node('strong', {}, member.email),
-      paragraph(member.role === 'owner' ? 'Owner' : 'Organizer', 'subtle'),
+      paragraph(member.role === 'owner' ? 'City Owner' : 'Co-organizer', 'subtle'),
     ),
-    workspace.owner && member.role !== 'owner' ? button('Remove access', {
-      className: 'button danger small',
-      'aria-label': 'Remove organizer access for ' + member.email,
-      onclick: event => {
-        const control = event.currentTarget
-        control.disabled = true
-        action(() => api('team', { slug, email: member.email, action: 'remove' }), async () => {
-          await refresh()
-          notify('Organizer access removed.')
-        }).finally(() => { control.disabled = false })
-      },
-    }) : null,
+    canManage && member.role === 'organizer' ? node('div', { className: 'row' },
+      owner && workspace.ownershipVersion ? button('Transfer ownership', {
+        className: 'button secondary small',
+        'aria-label': 'Transfer ownership to ' + member.email,
+        onclick: () => confirmTransfer(workspace, owner, member),
+      }) : null,
+      button('Remove access', {
+        className: 'button danger small',
+        'aria-label': 'Remove Co-organizer access for ' + member.email,
+        onclick: event => {
+          const control = event.currentTarget
+          control.disabled = true
+          action(() => api('team', { slug, email: member.email, action: 'remove' }), async () => {
+            await refresh()
+            notify('Co-organizer access removed.')
+          }).finally(() => { control.disabled = false })
+        },
+      }),
+    ) : null,
   ))
   return panel('Organizer team',
     members.length ? node('div', { className: 'record-list' }, members) : empty('There are no team members to show.'),
-    workspace.owner ? node('div', { className: 'stack line' },
-      node('h3', {}, 'Give another organizer access'),
-      paragraph('Add their email address, then share the workspace link. They can sign in using that address.', 'subtle'),
+    canManage && !team.some(member => member.role === 'organizer')
+      ? paragraph('Add a Co-organizer before transferring ownership of this city.', 'subtle') : null,
+    canManage ? node('div', { className: 'stack line' },
+      node('h3', {}, 'Add a Co-organizer'),
+      paragraph('Co-organizers can edit the event, review applications and send updates. Share the workspace link so they can sign in with the email you add.', 'subtle'),
       link('Workspace link', portalUrl(slug)),
       form(data => action(() => api('team', { slug, email: value(data, 'email'), action: 'add' }), async () => {
         await refresh()
-        notify('Organizer access granted.')
+        notify('Co-organizer access granted.')
       }),
-      field('Organizer email address', 'email', { type: 'email', required: true, maxLength: 254 }),
-      node('div', { className: 'row' }, button('Add organizer', { type: 'submit' }))),
+      field('Co-organizer email address', 'email', { type: 'email', required: true, maxLength: 254 }),
+      node('div', { className: 'row' }, button('Add Co-organizer', { type: 'submit' }))),
     ) : null,
   )
 }
@@ -521,6 +585,8 @@ function organizerView(workspace) {
   ]
   const navigation = node('aside', { className: 'panel nav-panel' },
     node('nav', { 'aria-label': 'Event management' },
+      workspace.masterAdmin ? link('All city workspaces', '/organize/') : null,
+      workspace.masterAdmin ? link('Review city requests', '/organize/?admin=1') : null,
       sections.map(([key, title]) => button(title, {
         'aria-current': state.workspaceTab === key ? 'page' : null,
         onclick() {
@@ -577,7 +643,7 @@ function cityView() {
       : node('div', { className: 'login-layout' }, loginForm(), panel('Opening your city workspace', paragraph('Sign in to access any workspace that belongs to you.', 'subtle')))
   }
   labelAndHeading('AWS Community Day · ' + city.name,
-    selected ? selected.label + ' portal' : state.workspace?.organizer ? 'Organizer workspace' : 'Event portal',
+    selected ? selected.label + ' portal' : state.workspace?.organizer ? cityRole(state.workspace) + ' workspace' : 'Event portal',
     selected && !state.me ? 'Verify your email to continue.' : null)
   if (!state.me) {
     return node('div', { className: 'login-layout' },

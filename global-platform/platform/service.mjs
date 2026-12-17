@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createAuth, hash } from './auth.mjs';
-import { Problem, applicationRole, citySlug, emailAddress, publicEvent, roles, text, validateEvent } from './event.mjs';
-import { WriteConflict, createDynamoStore, createSesMailer } from './storage.mjs';
+import { Problem, applicationRole, citySlug, emailAddress, newCitySlug, publicEvent, roles, text, validateEvent } from './event.mjs';
+import { TransactionInProgress, WriteConflict, createDynamoStore, createSesMailer } from './storage.mjs';
 
 export { createMemoryStore } from './storage.mjs';
 
@@ -15,6 +15,9 @@ const cityKey = (slug) => `CITY#${slug}`;
 const userKey = (email) => `USER#${hash(email)}`;
 const teamKey = (email) => `TEAM#${hash(email)}`;
 const directoryEntry = ({ slug, name, country }) => ({ slug, name, country });
+// Existing cities use the original applicant's email until their first transfer.
+const ownerOf = (city) => city.ownerEmail ?? city.email;
+const checkVersion = ({ pk, sk, version }) => ({ pk, sk, version, check: true });
 const currentTime = () => new Date().toISOString();
 
 function json(value, status = 200, cookies) {
@@ -67,9 +70,9 @@ function groupPage(value) {
   throw new Problem(400, 'Enter a valid HTTPS URL for your user group.');
 }
 
-export function createService({ store, mailer, admins = [], loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail }) {
+export function createService({ store, mailer, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail }) {
   const reviewer = reviewEmail ? emailAddress(reviewEmail) : '';
-  const auth = createAuth({ store, mailer, admins: reviewer ? [...admins, reviewer] : admins, loginSecret, secureCookies });
+  const auth = createAuth({ store, mailer, admins: reviewer ? [...admins, reviewer] : admins, masterAdminEmail, loginSecret, secureCookies });
   if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]+$/i.test(publicDomain)) {
     throw new Error('PLATFORM_PUBLIC_DOMAIN must be a hostname.');
   }
@@ -93,14 +96,15 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
   }
 
   async function teamMember(city, user) {
-    if (city.email === user.email) return { email: user.email, role: 'owner' };
+    if (ownerOf(city) === user.email) return { email: user.email, role: 'owner' };
+    if (user.masterAdmin) return { email: user.email, role: 'masterAdmin' };
     return store.get(cityKey(city.slug), teamKey(user.email));
   }
 
   async function getOrganizer(slug, user) {
     const city = await getCity(slug);
     const member = must(await teamMember(city, user), 403, 'Only this city’s organizers can make that change.');
-    const guards = member.role === 'owner' ? [] : [{ pk: member.pk, sk: member.sk, version: member.version, check: true }];
+    const guards = [checkVersion(member.role === 'organizer' ? member : city)];
     return { city, guards };
   }
 
@@ -144,7 +148,7 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
   }
 
   async function requestCity(user, body) {
-    const slug = citySlug(body.slug);
+    const slug = newCitySlug(body.slug);
     if (LEGACY_CITIES.has(slug) && !user.admin) {
       throw new Problem(409, 'An existing community runs this city. Contact the AWS Day team to join that workspace.');
     }
@@ -170,6 +174,42 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
     return showRequest(row, false);
   }
 
+  // Invoked directly by the approval Lambda. Application history stays in the
+  // app and the team index tracks the owner's current role across transfers.
+  async function registerApprovedCity(params) {
+    must(params && typeof params === 'object' && !Array.isArray(params), 400, 'Enter the approved application.');
+    const slug = newCitySlug(params.citySlug);
+    must(!LEGACY_CITIES.has(slug), 409, 'This city address is reserved for an existing community.');
+    const sourceApplicationId = text(params.id, 'application ID', 128, true);
+    must(/^[a-zA-Z0-9_-]+$/.test(sourceApplicationId), 400, 'Enter a valid application ID.');
+    const name = text(params.cityName, 'city name', 100, true);
+    must(!/[\x00-\x1f\x7f]/.test(name), 400, 'Enter a valid city name.');
+    const email = emailAddress(params.email);
+    const createdAt = text(params.createdAt, 'submission date', 40, true);
+    must(Number.isFinite(Date.parse(createdAt)) && new Date(createdAt).toISOString() === createdAt, 400, 'Enter a valid submission date.');
+    const city = {
+      slug, name, country: '', sourceApplicationId, email, ownerEmail: email, status: 'approved',
+      createdAt, decidedAt: currentTime(), version: randomUUID(),
+    };
+    try {
+      await store.write(
+        { pk: CITY_INDEX, sk: slug, version: null, item: city },
+        { pk: userKey(email), sk: `TEAM#${slug}`, version: null, item: { ...directoryEntry(city), role: 'owner' } },
+      );
+    } catch (error) {
+      if (!(error instanceof WriteConflict)) throw error;
+      const existing = await store.get(CITY_INDEX, slug);
+      // Do not release the upstream approval lock while another invocation
+      // might still be committing the same application.
+      if (!existing && error instanceof TransactionInProgress) throw error;
+      // An approval retry must never reinstate the original owner or overwrite
+      // the current team's edits, even if the original applicant has left.
+      must(existing?.sourceApplicationId === sourceApplicationId && existing.status === 'approved',
+        409, 'This city address is already requested or in use.');
+    }
+    return { registered: true };
+  }
+
   async function decideCity(user, body, status) {
     must(user.admin, 403, 'Platform administrator access is required.');
     const slug = citySlug(body.slug);
@@ -192,11 +232,20 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
     for (const record of records) {
       if (record.sk.startsWith('REQUEST#')) {
         requests.push(showRequest(record, false));
-        if (record.status === 'approved') cities.set(record.slug, { ...directoryEntry(record), organizer: true });
+        if (record.status === 'approved' && !record.ownershipTransferred) {
+          cities.set(record.slug, { ...directoryEntry(record), organizer: true, owner: true });
+        }
       } else if (record.sk.startsWith('TEAM#')) {
-        cities.set(record.slug, { ...directoryEntry(record), organizer: true });
+        cities.set(record.slug, { ...directoryEntry(record), organizer: true, owner: record.role === 'owner' });
       } else if (record.sk.startsWith('CITY#') && !cities.has(record.slug)) {
-        cities.set(record.slug, { ...directoryEntry(record), organizer: false });
+        cities.set(record.slug, { ...directoryEntry(record), organizer: false, owner: false });
+      }
+    }
+    if (user.masterAdmin) {
+      for (const city of await store.list(CITY_INDEX)) {
+        if (city.status === 'approved') {
+          cities.set(city.slug, { ...directoryEntry(city), organizer: true, owner: ownerOf(city) === user.email });
+        }
       }
     }
     return { ...user, cities: [...cities.values()], requests };
@@ -204,27 +253,63 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
 
   async function getTeam(city) {
     const members = await store.list(cityKey(city.slug), 'TEAM#');
-    return [{ email: city.email, role: 'owner' }, ...members.map(({ email }) => ({ email, role: 'organizer' }))];
+    return [{ email: ownerOf(city), role: 'owner' }, ...members.map(({ email }) => ({ email, role: 'organizer' }))];
+  }
+
+  async function transferOwnership(city, user, email, ownershipVersion) {
+    const { slug } = city;
+    const previousOwner = ownerOf(city);
+    const pk = cityKey(slug);
+    must(ownershipVersion && ownershipVersion === city.version, 409, 'Ownership changed. Refresh the team before transferring.');
+    const incoming = await store.get(pk, teamKey(email));
+    must(incoming?.role === 'organizer', 400, 'Choose an existing Co-organizer for this city.');
+    const updated = {
+      ...city,
+      ownerEmail: email,
+      version: randomUUID(),
+      lastTransfer: { by: user.email, from: previousOwner, at: currentTime(), previousVersion: city.version },
+    };
+    // Keep the application and its original proof with the applicant. Future
+    // directory access for both people comes from their current team role.
+    const writes = [
+      { pk: CITY_INDEX, sk: slug, version: city.version, item: updated },
+      { pk, sk: incoming.sk, version: incoming.version },
+      { pk, sk: teamKey(previousOwner), version: null, item: { email: previousOwner, role: 'organizer', version: randomUUID() } },
+      { pk: userKey(previousOwner), sk: `TEAM#${slug}`, item: { ...directoryEntry(city), role: 'organizer' } },
+      { pk: userKey(email), sk: `TEAM#${slug}`, item: { ...directoryEntry(city), role: 'owner' } },
+    ];
+    if (!city.ownerEmail) {
+      writes.push({ pk: userKey(city.email), sk: `REQUEST#${slug}`, item: { ...city, ownershipTransferred: true } });
+    }
+    await store.write(...writes);
+    return getTeam(updated);
   }
 
   async function changeTeam(user, body) {
     const slug = citySlug(body.slug);
     const city = await getCity(slug);
-    must(city.email === user.email, 403, 'Only the city workspace owner can manage the team.');
     const email = emailAddress(body.email);
-    must(email !== city.email, 400, 'The city workspace owner is already on the team.');
+    const owner = ownerOf(city);
+    const retry = body.action === 'transfer' && email === owner && city.lastTransfer?.by === user.email &&
+      city.lastTransfer.previousVersion === body.ownershipVersion;
+    if (retry && await teamMember(city, user)) return getTeam(city);
+    must(owner === user.email || user.masterAdmin, 403, 'Only the City Owner or Master Admin can manage the team.');
+    must(email !== owner, 400, 'The City Owner is already on the team.');
+    if (body.action === 'transfer') return transferOwnership(city, user, email, body.ownershipVersion);
     const add = body.action === 'add';
-    must(add || body.action === 'remove', 400, 'Choose to add or remove an organizer.');
+    must(add || body.action === 'remove', 400, 'Choose to add or remove a Co-organizer.');
     const pk = cityKey(slug);
     const sk = teamKey(email);
     const existing = await store.get(pk, sk);
     if (add && !existing) {
       await store.write(
+        checkVersion(city),
         { pk, sk, version: null, item: { email, role: 'organizer', version: randomUUID() } },
         { pk: userKey(email), sk: `TEAM#${slug}`, item: directoryEntry(city) },
       );
     } else if (!add && existing) {
       await store.write(
+        checkVersion(city),
         { pk, sk, version: existing.version },
         { pk: userKey(email), sk: `TEAM#${slug}` },
       );
@@ -237,6 +322,7 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
     const pk = cityKey(slug);
     const member = await teamMember(city, user);
     const organizer = Boolean(member);
+    const canManageTeam = member?.role === 'owner' || user.masterAdmin;
     const [savedEvent, applicationRows, noticeRows, team] = await Promise.all([
       store.get(pk, 'EVENT'),
       store.list(pk, organizer ? 'APPLICATION#' : `APPLICATION#${hash(user.email)}#`),
@@ -256,6 +342,9 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
       event: visibleEvent,
       organizer,
       owner: member?.role === 'owner',
+      masterAdmin: user.masterAdmin,
+      canManageTeam,
+      ownershipVersion: canManageTeam ? city.version : undefined,
       team,
       applications: applicationRows.map((row) => showApplication(row, organizer)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       announcements: noticeRows.filter((row) => organizer || activeRoles.has(row.role))
@@ -455,7 +544,7 @@ export function createService({ store, mailer, admins = [], loginSecret, secureC
     }
   }
 
-  return { handle, getPublicEvent };
+  return { handle, getPublicEvent, registerApprovedCity };
 }
 
 export async function createAwsService(env = process.env) {
@@ -465,5 +554,5 @@ export async function createAwsService(env = process.env) {
   const [store, mailer] = await Promise.all([createDynamoStore(table), createSesMailer(fromEmail)]);
   const admins = (env.PLATFORM_ADMIN_EMAILS ?? '').split(',').map((value) => value.trim()).filter(Boolean);
   return createService({ store, mailer, admins, loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN,
-    reviewEmail: env.PLATFORM_REVIEW_EMAIL });
+    reviewEmail: env.PLATFORM_REVIEW_EMAIL, masterAdminEmail: env.PLATFORM_MASTER_ADMIN_EMAIL });
 }

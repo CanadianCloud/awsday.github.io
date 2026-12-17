@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
+import { Problem } from './event.mjs';
 import { createHttpHandler } from './http.mjs';
 import { createAwsService } from './service.mjs';
 
@@ -19,7 +20,30 @@ function trustedOrigin(proof) {
   return expected.length >= 32 && expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-export async function handler(event) {
+export function handler(event) {
+  return handleInvocation(event, loadService);
+}
+
+export async function handleInvocation(event, getService) {
+  // Only an IAM-authorized direct Invoke can supply this exact envelope.
+  // Function URL and API Gateway events always carry HTTP metadata. Never
+  // extract an internal operation from the request body, headers or query.
+  if (event?.operation === 'registerApprovedCity') {
+    if (Object.keys(event).length !== 2 || !Object.hasOwn(event, 'operation') || !Object.hasOwn(event, 'params')) {
+      return { error: { status: 400, code: 'invalid_input', message: 'Invalid registration event.' } };
+    }
+    try {
+      const service = await getService();
+      return { data: await service.registerApprovedCity(event.params) };
+    } catch (error) {
+      if (error instanceof Problem) {
+        const code = error.status === 409 ? 'city_conflict' : 'invalid_input';
+        return { error: { status: error.status, code, message: error.message } };
+      }
+      console.error('AWS Day city registration failed', error?.name);
+      return { error: { status: 503, code: 'service_unavailable', message: 'City registration is temporarily unavailable.' } };
+    }
+  }
   try {
     const headers = new Headers(event.headers);
     if (!trustedOrigin(headers.get('x-awsday-origin'))) {
@@ -44,7 +68,7 @@ export async function handler(event) {
     const stage = process.env.PLATFORM_STAGE_HOST;
     const stageHost = stage === 'auto' && /^[a-z0-9-]+\.cloudfront\.net$/.test(hostname) ? hostname : stage;
     const route = createHttpHandler({
-      service: await loadService(),
+      service: await getService(),
       publicDomain: process.env.PLATFORM_PUBLIC_DOMAIN || 'awsday.org',
       stageHost,
     });

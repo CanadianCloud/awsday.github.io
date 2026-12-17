@@ -54,9 +54,13 @@ key="releases/$digest.zip"
 aws s3api put-object --bucket "$bucket" --key "$key" --body "$build_dir/platform.zip" \
   --expected-bucket-owner "$account" --server-side-encryption AES256 --region "$region" >/dev/null
 
+master_params=()
+if [[ ${AWS_DAY_MASTER_ADMIN_EMAIL+x} ]]; then
+  master_params+=("MasterAdminEmail=$AWS_DAY_MASTER_ADMIN_EMAIL")
+fi
 aws cloudformation deploy --region "$region" --stack-name "$stack" --template-file "$project_dir/infra/stack.yaml" \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "ArtifactBucket=$bucket" "ArtifactKey=$key" "MailFrom=$AWS_DAY_MAIL_FROM" \
+  --parameter-overrides "${master_params[@]}" "ArtifactBucket=$bucket" "ArtifactKey=$key" "MailFrom=$AWS_DAY_MAIL_FROM" \
   "MailIdentity=$AWS_DAY_MAIL_IDENTITY" "AdminEmails=$AWS_DAY_ADMIN_EMAILS" \
   "ReviewEmail=$AWS_DAY_REVIEW_EMAIL" \
   "CertificateArn=${AWS_DAY_CERTIFICATE_ARN:-}" "IncludeCaAlias=${AWS_DAY_INCLUDE_CA_ALIAS:-false}"
