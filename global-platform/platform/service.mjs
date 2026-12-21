@@ -7,6 +7,8 @@ import { checkEdition, checkVersion, cityKey, createEditions, directoryEntry, ed
   permissionsOf, validatePermissions, yearOf } from './editions.mjs';
 import { createGitHubPublishing } from './github.mjs';
 import { createPhotos } from './photos.mjs';
+import { createOperations } from './operations.mjs';
+import { createParticipants, showApplication } from './participants.mjs';
 
 export { createMemoryStore } from './storage.mjs';
 
@@ -38,10 +40,6 @@ async function readJson(request, limit = 120_000) {
   } catch {
     throw new Problem(400, 'Enter a valid JSON object.');
   }
-}
-
-function showApplication({ pk, sk, version, notes, score, ...application }, organizer) {
-  return organizer ? { ...application, notes, score } : application;
 }
 
 function showNotice({ pk, sk, version, delivery, ...notice }, organizer) {
@@ -82,7 +80,9 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
   const { getPublicEvent, welcomeWrites, rollover, archiveList, readEdition, saveEvent } =
     createEditions({ store, getOrganizer, now, legacyCities: LEGACY_CITIES });
   const github = createGitHubPublishing({ store, getCity, getWorkspace, saveEvent });
-  const photos = createPhotos({ store, getPublicEvent, getOrganizer, publicDomain, auth });
+  const operations = createOperations({ store, getOrganizer, now });
+  const participants = createParticipants({ store, getCity, teamMember, getTeam, readEdition, auth, now, portalUrl, mailer, publicDomain });
+  const photos = createPhotos({ store, getPublicEvent, getOrganizer, publicDomain, auth, participants });
 
   async function getCity(slug) {
     const city = await store.get(CITY_INDEX, slug);
@@ -358,18 +358,21 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     const edition = await readEdition(city, year, canManageTeam);
     const pk = eventKey(city, edition);
     const archived = year != null;
-    const [savedEvent, applicationRows, noticeRows, team, archives, connection] = await Promise.all([
+    const [savedEvent, applicationRows, noticeRows, team, archives, connection, plan, threads] = await Promise.all([
       store.get(pk, 'EVENT'),
       store.list(pk, organizer ? 'APPLICATION#' : `APPLICATION#${hash(user.email)}#`),
       store.list(pk, 'NOTICE#'),
       organizer ? getTeam(city) : [],
       canManageTeam ? archiveList(slug) : [],
       canManageTeam && !archived ? github.settings(city, edition) : null,
+      organizer ? operations.list(pk) : undefined,
+      store.list(pk, organizer ? 'THREAD#' : 'THREAD#' + hash(user.email) + '#'),
     ]);
+    const conversations = new Map(threads.map(({ sk, from, at, count }) => [sk.slice('THREAD#'.length), { from, at, count }]));
     const event = savedEvent?.event ?? null;
     const mine = applicationRows.filter(row => row.email === user.email);
     must(organizer || event?.published || mine.length, 404, 'This event has not been published yet.');
-    const approved = new Set(mine.filter(a => a.status === 'approved').map(a => a.role));
+    const approved = new Set(mine.filter(a => a.status === 'approved' && !a.withdrawnAt).map(a => a.role));
     const manages = role => permissions.includes(role);
     const canMessage = role => manages(role) || permissions.includes('communications');
     let visibleEvent = null;
@@ -381,6 +384,10 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
         .map(role => [role, event.roleInfo[role]]));
       if (organizer && !manages('website')) {
         visibleEvent.timezone = event.timezone;
+        if (manages('speaker') || manages('volunteer') || manages('operations')) {
+          visibleEvent.startDate = event.startDate;
+          visibleEvent.endDate = event.endDate;
+        }
         visibleEvent.sections = {};
         for (const role of roles.filter(manages)) {
           visibleEvent.sections[role] = event.sections?.[role];
@@ -394,9 +401,10 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       revision: organizer ? savedEvent?.version ?? null : undefined,
       permissions, github: canManageTeam && !archived ? connection : undefined,
       owner: member?.role === 'owner', masterAdmin: user.masterAdmin, canManageTeam,
-      ownershipVersion: canManageTeam ? city.version : undefined, team,
+      ownershipVersion: canManageTeam ? city.version : undefined, team, operations: plan,
       applications: applicationRows.filter(row => manages(row.role) || row.email === user.email)
-        .map(row => showApplication(row, manages(row.role))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .map(row => ({ ...showApplication(row, manages(row.role), user), conversation: conversations.get(row.id) }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       announcements: noticeRows.filter(row => canMessage(row.role) || approved.has(row.role))
         .map(row => showNotice(row, canMessage(row.role))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     };
@@ -429,26 +437,28 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       { pk: cityKey(slug), sk: PUBLIC_EVENT, version: published.version, check: true },
       checkVersion(city),
     );
-    return showApplication(row, false);
+    return showApplication(row, false, user);
   }
 
   async function review(user, body) {
     const slug = citySlug(body.slug);
-    const { city, guards, member } = await getOrganizer(slug, user);
-    checkEdition(city, body);
-    const id = body.id;
-    must(typeof id === 'string' && /^[a-f0-9]{64}#[a-f0-9]{64}$/.test(id), 400, 'Choose an application to review.');
+    const ctx = await participants.access(user, body);
+    const { city, pk, row: current } = ctx;
+    must(ctx.manager, 403, 'Another organizer with the relevant responsibility must review this application.');
+    if (body.version !== undefined) must(body.version === current.version, 409, 'The application changed. Refresh before reviewing.');
     must(STATUSES.has(body.status), 400, 'Choose a valid application status.');
-    const pk = eventKey(city);
-    const sk = `APPLICATION#${id}`;
-    const current = must(await store.get(pk, sk), 404, 'That application was not found.');
-    must(permissionsOf(member).includes(current.role), 403, 'You cannot review applications for this group.');
     const score = body.score === undefined ? current.score ?? null : body.score;
     must(score === null || (Number.isFinite(score) && score >= 0 && score <= 5), 400, 'Use a score between 0 and 5.');
     const notes = body.notes === undefined ? current.notes : text(body.notes, 'review notes', 2500);
-    const row = { ...current, score, notes, status: body.status, updatedAt: currentTime(), version: randomUUID() };
-    await store.write({ pk, sk, version: current.version, item: row }, ...guards);
-    const result = showApplication(row, true);
+    const publish = current.role !== 'volunteer' && current.status !== body.status &&
+      (current.status === 'approved' || body.status === 'approved');
+    const saved = publish && await store.get(pk, 'EVENT');
+    const change = { ...current, score, notes, status: body.status };
+    if (current.role === 'sponsor' && body.status !== 'approved' && current.sponsorship) {
+      change.sponsorship = { ...current.sponsorship, listed: false };
+    }
+    const row = await participants.commit({ ...ctx, publish: !!saved, saved }, change);
+    const result = showApplication(row, true, user);
     if (body.email === true && current.status !== row.status) {
       try {
         await mailer.send({
@@ -483,7 +493,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     let recipients = [];
     if (sendEmail) {
       const rows = await store.list(pk, 'APPLICATION#');
-      recipients = [...new Set(rows.filter((row) => row.role === role && row.status === 'approved').map(({ email }) => email))];
+      recipients = [...new Set(rows.filter((row) => row.role === role && row.status === 'approved' && !row.withdrawnAt).map(({ email }) => email))];
       must(recipients.length <= 75, 409, 'This blast has more than 75 approved recipients. Post the announcement to the portal without email.');
       await auth.takeLimit('announcements', `${slug}/${user.email}`, 15);
     }
@@ -526,7 +536,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
           }
           case '/api/photo': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
-            const data = await photos.preview(user, url.searchParams.get('slug'), url.searchParams.get('id'));
+            const data = await photos.preview(user, url.searchParams.get('slug'), url.searchParams.get('id'), url.searchParams.get('year'));
             return new Response(data, { headers: { ...apiHeaders, 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff' } });
           }
           case '/api/me': return json({ data: await getMe(await auth.session(request)) });
@@ -552,6 +562,10 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
           case '/api/workspace': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
             return json({ data: await getWorkspace(citySlug(url.searchParams.get('slug')), user, url.searchParams.get('year')) });
+          }
+          case '/api/thread': {
+            const user = must(await auth.session(request), 401, 'Sign in to continue.');
+            return json({ data: await participants.thread(user, Object.fromEntries(url.searchParams), url.searchParams.get('year')) });
           }
           default: throw new Problem(404, 'This endpoint was not found.');
         }
@@ -581,6 +595,9 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
         case '/api/event': return json({ data: await saveEvent(user, body) });
         case '/api/apply': return json({ data: await apply(user, body) });
         case '/api/review': return json({ data: await review(user, body) });
+        case '/api/participant': return json({ data: await participants.update(user, body) });
+        case '/api/message': return json({ data: await participants.message(user, body) });
+        case '/api/operations': return json({ data: await operations.update(user, body) });
         case '/api/announcement': return json({ data: await announce(user, body) });
         default: throw new Problem(404, 'This endpoint was not found.');
       }

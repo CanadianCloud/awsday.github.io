@@ -120,6 +120,14 @@ fieldset > legend { padding-inline: .4rem; }
 .record time { color: var(--muted); font-size: .9rem; }
 .review-form { border-top: 1px solid var(--border); padding-top: 1rem; }
 .record-list { display: grid; gap: .75rem; }
+.thread-list { list-style: none; margin: 0; padding: 0; max-height: 23rem; overflow-y: auto; }
+.thread-list:empty { display: none; }
+.thread-item { background: var(--cream); border: 1px solid var(--border); padding: .8rem; border-radius: .75rem; margin-right: 5%; }
+.thread-item.mine { margin: 0 0 0 5%; background: var(--green-soft); }
+.thread-item strong, .record, .record .multiline { overflow-wrap: anywhere; }
+.record .editor-options { min-width: 0; }
+.record .editor-options > summary { cursor: pointer; }
+.record:target { outline: 2px solid var(--orange); outline-offset: 3px; }
 .team-member, .city-list a { overflow-wrap: anywhere; }
 .transfer-dialog { width: min(31rem, calc(100% - 2rem)); color: var(--dark); }
 .transfer-dialog::backdrop { background: rgb(10 39 29 / 55%); }

@@ -133,8 +133,15 @@ async function jpegData(file) {
   }
 }
 
+export function profileImage(label, name, value, media) {
+  const row = node('div', { className: 'edit-row stack compact' },
+    field(label + ' URL', name, { value, type: 'url', maxLength: 700, placeholder: 'https://…' }))
+  row.append(photoPreview(row, media, { uploadLabel: 'Upload ' + label.toLowerCase() }))
+  return row
+}
+
 function photoPreview(row, { slug, upload }, { imageKey, uploadLabel }) {
-  const url = row.querySelector('input[name$=".' + imageKey + '"]')
+  const url = row.querySelector(imageKey ? 'input[name$=".' + imageKey + '"]' : 'input[type="url"]')
   const image = node('img', { className: 'photo-preview', alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', hidden: true })
   const warning = node('p', { className: 'helper', role: 'status' })
   image.addEventListener('error', () => {
@@ -266,7 +273,7 @@ function editList(key, items, settings, media) {
     rows, node('div', { className: 'row' }, addButton, status))
 }
 
-export function eventEditor(city, event, save, scheduleDrafts, allowedRoles, upload) {
+export function eventEditor(city, event, save, allowedRoles, upload) {
   const settings = event || {}
   const media = { slug: city.slug, upload }
   const basics = node('fieldset', { className: 'stack', id: 'edit-overview' },
@@ -343,7 +350,8 @@ export function eventEditor(city, event, save, scheduleDrafts, allowedRoles, upl
   basics,
   timeZoneOptions,
   logistics,
-  editList('schedule', [...(settings.schedule || []), ...scheduleDrafts], settings),
+  paragraph('Confirmed talks, speaker profiles and approved sponsor listings update automatically from their portals. Use these lists for additional entries such as breaks and keynotes. Visibility settings apply to both.', 'helper'),
+  editList('schedule', settings.schedule || [], settings),
   editList('speakers', settings.speakers || [], settings, media),
   editList('sponsors', settings.sponsors || [], settings, media),
   editList('photos', settings.photos || [], settings, media),

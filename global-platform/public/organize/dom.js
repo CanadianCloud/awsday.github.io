@@ -119,6 +119,17 @@ export function badge(status) {
   return node('span', { className: 'badge ' + safeStatus }, safeStatus[0].toUpperCase() + safeStatus.slice(1))
 }
 
+export function participantImage(raw, workspace) {
+  const href = externalUrl(raw)
+  const photo = href && new URL(href)
+  const slug = workspace.city.slug
+  const match = photo && photo.hostname === slug + '.awsday.org' && /^\/photos\/([a-f0-9-]+)\.jpg$/.exec(photo.pathname)
+  if (!match) return href
+  const query = new URLSearchParams({ slug, id: match[1] })
+  if (workspace.archived) query.set('year', workspace.year)
+  return '/api/photo?' + query
+}
+
 export function externalUrl(raw) {
   try {
     const url = new URL(raw)

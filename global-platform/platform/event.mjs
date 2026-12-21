@@ -110,7 +110,7 @@ function timezone(value) {
 // Translate minute-precision local editor values into instants. Sampling both
 // sides of a possible clock change lets us reject gaps and choose the first
 // occurrence of a repeated minute, so a deadline cannot reopen in the fall.
-function localClock(zone) {
+export function localClock(zone) {
   let formatter;
   function wallTime(instant) {
     const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, value]));

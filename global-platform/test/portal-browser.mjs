@@ -130,6 +130,28 @@ test('browser workflow from city request to participant access and published spe
   await organizer.getByRole('button', { name: 'Publish city site' }).click();
   await organizer.getByRole('button', { name: 'Update public site' }).waitFor();
 
+  const samplePng = {
+    name: 'sample.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  };
+  async function countersign(participant, signer) {
+    await organizer.getByText('Prepare a new version', { exact: true }).click();
+    await organizer.getByLabel('Agreement terms').fill('Please meet the organizer at the registration desk.');
+    await organizer.getByRole('button', { name: 'Save private draft' }).click();
+    const signature = organizer.locator('form').filter({ has: organizer.locator('[name=signature]') });
+    await signature.locator('[name=signature]').fill('Olivia Organizer');
+    await signature.locator('[name=consent]').check();
+    await signature.locator('[name=notify]').check();
+    await signature.getByRole('button', { name: 'Sign and send to portal' }).click();
+    await organizer.getByText(/Awaiting participant signature/).waitFor();
+    await participant.reload();
+    const form = participant.locator('form').filter({ has: participant.locator('[name=signature]') });
+    await form.locator('[name=signature]').fill(signer);
+    await form.locator('[name=consent]').check();
+    await form.getByRole('button', { name: 'Sign agreement' }).click();
+    await participant.getByText(/Signed by both parties/).first().waitFor();
+    assert.equal(await participant.evaluate(() => document.documentElement.scrollWidth), await participant.evaluate(() => innerWidth));
+  }
   await volunteer.goto('https://halifax.awsday.org/');
   await volunteer.getByRole('heading', { name: 'AWS Community Day Halifax', level: 1 }).waitFor();
   await volunteer.getByRole('link', { name: /RSVP on Luma/i }).waitFor();
@@ -153,6 +175,34 @@ test('browser workflow from city request to participant access and published spe
   await volunteer.getByText('Meet at the west door at 08:00.').waitFor();
   assert.equal(await volunteer.locator('a[href="https://chat.whatsapp.com/halifax"]').count(), 1);
 
+  await organizer.getByText('Assign a volunteer shift', { exact: true }).click();
+  await organizer.getByLabel('Volunteer duty').fill('Check-in desk');
+  await organizer.getByLabel('Committee lead').selectOption(organizerEmail);
+  await organizer.getByLabel('Shift start').fill('2027-04-01T08:00');
+  await organizer.getByLabel('Shift end').fill('2027-04-01T10:00');
+  await organizer.getByRole('button', { name: 'Save assignment' }).click();
+  await organizer.getByText('Check-in desk', { exact: true }).waitFor();
+  await countersign(volunteer, 'Val Volunteer');
+  await volunteer.getByText('Check-in desk', { exact: true }).waitFor();
+  await volunteer.getByText('Private messages', { exact: true }).click();
+  await volunteer.getByLabel('Message to the committee').fill('Can I arrive early?');
+  await volunteer.getByRole('button', { name: 'Send message' }).click();
+  await volunteer.getByText('Message posted.', { exact: true }).waitFor();
+  await organizer.reload();
+  await organizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
+  await organizer.getByText(/Latest reply from applicant/).click();
+  await organizer.getByText('Can I arrive early?', { exact: true }).waitFor();
+  await organizer.getByLabel('Message to applicant').fill('Yes, please.');
+  await organizer.getByRole('button', { name: 'Send message' }).click();
+  await organizer.getByText('Message posted.', { exact: true }).waitFor();
+  await organizer.getByRole('button', { name: 'Committee', exact: true }).click();
+  await organizer.getByText('Add task', { exact: true }).click();
+  const task = organizer.locator('details[open] form').filter({ has: organizer.locator('[name=assignee]') }).first();
+  await task.locator('[name=title]').fill('Print badges');
+  await task.locator('[name=assignee]').selectOption(organizerEmail);
+  await task.locator('[name=due]').fill('2027-03-30T16:00');
+  await task.getByRole('button', { name: 'Save task' }).click();
+  await organizer.getByText('Print badges', { exact: true }).waitFor();
   await organizer.getByRole('button', { name: 'Updates and email' }).click();
   await organizer.getByLabel('Subject').fill('Volunteer update');
   await organizer.getByLabel('Message', { exact: true }).fill('Registration opens at 08:30.');
@@ -165,6 +215,8 @@ test('browser workflow from city request to participant access and published spe
   await volunteer.getByText('Registration opens at 08:30.').waitFor();
   assert.equal(await volunteer.evaluate(() => document.documentElement.scrollWidth), 390);
 
+  await volunteer.getByText(/Latest reply from committee/).click();
+  await volunteer.getByText('Yes, please.', { exact: true }).waitFor();
   await sponsor.goto('https://halifax.awsday.org/');
   await sponsor.getByRole('link', { name: /express sponsor interest/i }).click();
   await signIn(sponsor, sponsorEmail);
@@ -187,7 +239,29 @@ test('browser workflow from city request to participant access and published spe
   await sponsor.getByText('Sponsor setup begins at 07:30.').waitFor();
   assert.equal(await sponsor.getByText('Registration opens at 08:30.').count(), 0);
 
+  await sponsor.getByLabel('Billing name').fill('Harbour Computing Ltd.');
+  await sponsor.getByLabel('Billing address').fill('25 Private St');
+  await sponsor.locator('input[type=file]').setInputFiles(samplePng);
+  await sponsor.locator('.photo-preview').waitFor();
+  await sponsor.getByLabel(/Allow the organizers/).check();
+  await sponsor.getByRole('button', { name: 'Save sponsor profile' }).click();
+  await sponsor.getByText(/Sponsor profile saved/).waitFor();
+  await organizer.reload();
+  await organizer.getByRole('button', { name: 'Sponsors', exact: true }).click();
+  await organizer.getByText('Sponsorship and payment', { exact: true }).click();
+  await organizer.getByLabel('Sponsorship tier').fill('Gold');
+  await organizer.getByLabel('Sponsorship amount').fill('1000');
+  await organizer.getByLabel('Currency code').fill('CAD');
+  await organizer.getByLabel('Payment due date').fill('2027-03-01');
+  await organizer.getByLabel('Show this sponsor on the public site').check();
+  await organizer.getByRole('button', { name: 'Save sponsorship' }).click();
+  await organizer.getByText('Sponsorship saved.', { exact: true }).waitFor();
+  await countersign(sponsor, 'Sam Sponsor');
+
   await speaker.goto('https://halifax.awsday.org/');
+  await speaker.getByRole('heading', { name: 'Harbour Computing' }).waitFor();
+  await speaker.locator('#sponsors img').evaluate(image => image.decode());
+  assert.doesNotMatch(await speaker.content(), /Private St|CAD 1000|Print badges|Check-in desk|Olivia Organizer/);
   await speaker.getByRole('link', { name: /submit a session/i }).click();
   await signIn(speaker, speakerEmail);
   await speaker.locator('[name=name]').fill('Alex Speaker');
@@ -204,20 +278,24 @@ test('browser workflow from city request to participant access and published spe
   await proposal.locator('input[name=score]').fill('5');
   await proposal.locator('textarea[name=notes]').fill('Private reviewer feedback.');
   await proposal.getByRole('button', { name: 'Save review' }).click();
-  await organizer.getByRole('button', { name: 'Add to schedule' }).click();
-  assert.equal(await organizer.locator('[name="schedule.0.title"]').inputValue(), 'Getting started with cloud engineering');
-  assert.equal(await organizer.locator('[name="schedule.0.speaker"]').inputValue(), 'Alex Speaker');
-  await organizer.locator('[name="schedule.0.start"]').fill('09:00');
-  await organizer.locator('[name="schedule.0.end"]').fill('09:30');
-  await organizer.getByRole('button', { name: 'Update public site' }).click();
-  await organizer.getByText('City website updated.', { exact: true }).waitFor();
-
+  await organizer.getByLabel('Room', { exact: true }).fill('Harbour Hall');
+  await organizer.getByLabel('Start time', { exact: true }).fill('09:00');
+  await organizer.getByLabel('End time', { exact: true }).fill('09:30');
+  await organizer.getByRole('button', { name: 'Save time slot' }).click();
+  await organizer.getByText(/Time slot saved/).waitFor();
   await speaker.reload();
+  await speaker.getByLabel('Public biography').fill('Community organizer in Halifax.');
+  await speaker.getByLabel('Slides link').fill('https://example.org/private-deck');
+  await speaker.getByLabel(/I will present this session/).check();
+  await speaker.getByRole('button', { name: 'Confirm session', exact: true }).click();
+  await speaker.getByText(/Session confirmed/).waitFor();
   await speaker.getByText('Approved', { exact: true }).waitFor();
   assert.equal(await speaker.getByText('Private reviewer feedback.').count(), 0);
   await speaker.goto('https://halifax.awsday.org/');
   await speaker.getByRole('heading', { name: 'Getting started with cloud engineering' }).waitFor();
 
+  await speaker.getByRole('heading', { name: 'Alex Speaker' }).waitFor();
+  assert.doesNotMatch(await speaker.content(), /private-deck|Private reviewer/);
   const master = await makePage(browser);
   await master.goto(origin + '/organize/');
   await signIn(master, masterEmail);
@@ -260,7 +338,7 @@ test('browser workflow from city request to participant access and published spe
   // The new owner can limit the former owner to the volunteer portal.
   const access = coOrganizer.locator('article').filter({ hasText: organizerEmail });
   await access.getByText('Edit responsibilities').click();
-  for (const permission of ['website', 'speaker', 'sponsor', 'communications']) {
+  for (const permission of ['website', 'speaker', 'sponsor', 'communications', 'operations']) {
     await access.locator('[name="' + permission + '"]').uncheck();
   }
   await access.locator('[name=volunteer]').check();
@@ -286,10 +364,7 @@ test('browser workflow from city request to participant access and published spe
   await speakerWindow.getByLabel('Close at').fill('2020-03-01T17:00');
   const photos = coOrganizer.locator('#edit-photos');
   await photos.getByRole('button', { name: 'Add photo' }).click();
-  await photos.locator('input[type=file]').setInputFiles({
-    name: 'sample.png', mimeType: 'image/png',
-    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
-  });
+  await photos.locator('input[type=file]').setInputFiles(samplePng);
   await photos.locator('.photo-preview').waitFor();
   await photos.locator('.photo-preview').evaluate(image => image.decode());
   await photos.locator('[name="photos.0.alt"]').fill('Welcome reception');

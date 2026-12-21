@@ -2,7 +2,11 @@ import {
   badge, button, checkbox, externalUrl, field, form, labeledValue, link, node,
   panel, paragraph, portalUrl, roles, value, viewCityUrl,
 } from './dom.js'
-import { eventEditor, portalEditor } from './event-editor.js'
+import { speakerPanel, speakerTools } from './speakers.js'
+import { agreementPanel } from './agreements.js'
+import { operationsPanel } from './operations.js'
+import { conversation } from './conversation.js'
+import { eventEditor, portalEditor, profileImage } from './event-editor.js'
 import { githubPanel } from './github.js'
 import { archivedEvent, yearsPanel } from './years.js'
 
@@ -18,6 +22,7 @@ const permissions = {
   speaker: ['Speakers', 'Manage session submissions, reviews and speaker communications.'],
   sponsor: ['Sponsors', 'Manage sponsorship applications and sponsor communications.'],
   volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
+  operations: ['Committee operations', 'Plan tasks, meetings and event-day duties. All committee members can see the plan and update their assigned tasks.'],
   communications: ['Communications', 'Post updates and email any approved participant group.'],
 }
 function can(workspace, permission) {
@@ -42,7 +47,6 @@ const state = {
   reviewFocused: false,
   codeEmail: '',
   workspaceTab: 'event',
-  scheduleDrafts: [],
 }
 
 async function api(path, payload) {
@@ -110,7 +114,6 @@ function renderAccount() {
         await action(() => api('logout', {}), async () => {
           state.codeEmail = ''
           state.reviewFocused = false
-          state.scheduleDrafts = []
           state.workspaceTab = 'event'
           notices.replaceChildren()
           await refresh()
@@ -402,10 +405,35 @@ function participantApplication(selectedRole) {
   node('div', { className: 'row' }, button(info.apply, { type: 'submit' })))
 }
 
+function saveFor(record, payload, message) {
+  return action(() => api('participant', {
+    ...payload, slug, edition: state.workspace.edition, id: record.id, version: record.version,
+  }), async result => {
+    await refresh()
+    const failed = result.emailSent === false
+    const delivery = failed ? ' The email notification failed.' : result.emailSent ? ' Email notification sent.' : ''
+    notify(message + delivery, failed)
+  })
+}
+
+function workflow(record, workspace, manager) {
+  const options = {
+    record, workspace, manager, archived: workspace.archived, email: state.me.email,
+    save: (payload, message) => saveFor(record, payload, message),
+    imageField: (label, name, url) => profileImage(label, name, url, {
+      slug, upload: data => api('photo', { slug, edition: workspace.edition, id: record.id, data }),
+    }),
+  }
+  return [
+    record.role === 'speaker' ? speakerPanel(options) : agreementPanel(options),
+    conversation({ record, workspace, manager, api }),
+  ]
+}
+
 function participantPanel(selectedRole, workspace) {
   const info = roles[selectedRole]
   const applications = (workspace.applications || []).filter(application => application.role === selectedRole)
-  const eligible = applications.some(application => application.status === 'approved')
+  const eligible = applications.some(application => application.status === 'approved' && !application.withdrawnAt)
   const resources = workspace.event?.roleInfo?.[selectedRole]
   const announcements = (workspace.announcements || []).filter(announcement => announcement.role === selectedRole)
   const chat = externalUrl(resources?.chatUrl)
@@ -418,6 +446,7 @@ function participantPanel(selectedRole, workspace) {
     dateLabel(application.createdAt),
     application.track ? paragraph(application.track, 'subtle') : null,
     application.details ? paragraph(application.details, 'multiline') : null,
+    workflow(application, workspace, false),
   ))
   const apply = open && (selectedRole === 'speaker' || !existing.length)
   return node('div', { className: 'stack' },
@@ -432,8 +461,56 @@ function participantPanel(selectedRole, workspace) {
   )
 }
 
+function reviewList(selected, records) {
+  const list = node('div', { className: 'record-list' }, records.map(applicationReview))
+  if (records.length < 2) return list
+  const choices = [
+    ['All applications', () => true],
+    ['Awaiting decision', r => ['submitted', 'shortlisted'].includes(r.status)],
+    ['Latest message from applicant', r => r.conversation?.from === 'applicant'],
+    ['Approved', r => r.status === 'approved'],
+  ]
+  if (selected === 'speaker') {
+    choices.push(['Awaiting confirmation', r => r.status === 'approved' && !r.confirmedAt && !r.withdrawnAt],
+      ['Needs a time slot', r => r.status === 'approved' && !r.slot && !r.withdrawnAt],
+      ['Confirmed', r => !!r.confirmedAt], ['Withdrawn', r => !!r.withdrawnAt])
+  } else {
+    choices.push(['Agreement outstanding', r => r.status === 'approved' && !r.agreements?.at(-1)?.signedBy])
+    if (selected === 'sponsor') choices.push(
+      ['Needs a company profile', r => r.status === 'approved' && !r.profile],
+      ['Awaiting payment', r => r.status === 'approved' && r.sponsorship && !r.sponsorship.paid])
+    else choices.push(['Needs a shift', r => r.status === 'approved' && !r.assignment])
+  }
+  const filter = field('Show applications', 'viewFilter', {
+    type: 'select', value: '0',
+    items: choices.map(([label, test], index) => [String(index), label + ' (' + records.filter(test).length + ')']),
+  })
+  const search = field('Search by name, email or title', 'applicationSearch', { type: 'search' })
+  const count = node('p', { className: 'helper', role: 'status' })
+  const select = filter.querySelector('select')
+  const input = search.querySelector('input')
+  function apply() {
+    const term = input.value.trim().toLowerCase()
+    const test = choices[select.selectedIndex][1]
+    let shown = 0
+    records.forEach((record, index) => {
+      const match = test(record) && [record.email, record.name, record.title, record.profile?.name, record.assignment?.duty]
+        .some(value => value?.toLowerCase().includes(term))
+      list.children[index].hidden = !match
+      if (match) shown++
+    })
+    count.textContent = shown + ' of ' + records.length + ' applications'
+  }
+  select.addEventListener('change', apply)
+  input.addEventListener('input', apply)
+  // Opening a ranked proposal can jump outside the current filters.
+  list.addEventListener('reveal-proposal', () => { select.selectedIndex = 0; input.value = ''; apply() })
+  return node('div', { className: 'stack compact' }, node('div', { className: 'fields two' }, search, filter), count, list)
+}
+
 function applicationReview(record) {
   const isSpeaker = record.role === 'speaker'
+  const mine = state.me.email === record.email
   return node('article', { className: 'record stack' },
     node('div', { className: 'row spread' },
       node('h3', {}, record.title || record.name),
@@ -446,12 +523,13 @@ function applicationReview(record) {
     ),
     record.track ? paragraph(record.track, 'subtle') : null,
     record.details ? paragraph(record.details, 'multiline') : null,
-    state.workspace.archived ? node('div', { className: 'line' },
+    mine ? paragraph('Another committee member must review your application.', 'helper')
+      : state.workspace.archived ? node('div', { className: 'line' },
       isSpeaker && record.score != null ? labeledValue('Score', record.score) : null,
       record.notes ? paragraph(record.notes, 'multiline') : null,
     ) : form(data => action(() => api('review', {
       slug, edition: state.workspace.edition,
-      id: record.id,
+      id: record.id, version: record.version,
       status: value(data, 'status'),
       score: value(data, 'score') ? Number(value(data, 'score')) : null,
       notes: value(data, 'notes'),
@@ -466,31 +544,16 @@ function applicationReview(record) {
     }),
     node('div', { className: 'fields two review-form' },
       field('Status', 'status', { type: 'select', items: statusOptions, value: record.status, full: !isSpeaker }),
-      isSpeaker ? field('Score', 'score', { type: 'number', min: 0, max: 5, step: 'any', value: record.score ?? '', help: 'Use 0 to 5.' }) : null,
+      isSpeaker ? field('Committee score', 'score', { type: 'number', min: 0, max: 5, step: 'any', value: record.score ?? '', help: 'Use 0 to 5.' }) : null,
       field('Private review notes', 'notes', { type: 'textarea', value: record.notes, maxLength: 2500, full: true }),
     ),
     checkbox('Email the applicant if the status changes', 'email'),
     node('div', { className: 'row' },
       button('Save review', { type: 'submit', className: 'button secondary' }),
-      isSpeaker && record.status === 'approved' && can(state.workspace, 'website') ? button('Add to schedule', {
-        className: 'button quiet',
-        onclick() {
-          const alreadyScheduled = [...(state.workspace?.event?.schedule || []), ...state.scheduleDrafts]
-            .some(item => item.title === record.title && item.speaker === record.name)
-          if (alreadyScheduled) {
-            notify('This session is already on the schedule.', true)
-            return
-          }
-          state.scheduleDrafts.push({ title: record.title, track: record.track, speaker: record.name })
-          state.workspaceTab = 'event'
-          view()
-          const times = content.querySelectorAll('input[name^="schedule."][type="time"]')
-          const last = times.length ? [...times].findLast(input => input.name.endsWith('.start')) : null
-          notify('Session added to the editor. Set a start time and save the event.')
-          last?.focus()
-        },
-      }) : null,
     )),
+    mine && !state.workspace.archived
+      ? link('Open your participant portal', portalUrl(slug, record.role), 'button secondary')
+      : workflow(record, state.workspace, !mine),
   )
 }
 
@@ -661,6 +724,7 @@ function organizerView(workspace) {
     can(workspace, 'website') && ['event', archive ? 'Event archive' : 'Event website'],
     ...allowedRoles.map(role => [role, role === 'speaker' ? 'Speaker proposals' : roles[role].plural]),
     (allowedRoles.length || can(workspace, 'communications')) && ['updates', archive ? 'Past updates' : 'Updates and email'],
+    ['operations', 'Committee'],
     !archive && workspace.canManageTeam && ['years', 'Event years'],
     !archive && ['team', 'Organizer team'],
   ].filter(Boolean)
@@ -676,7 +740,6 @@ function organizerView(workspace) {
         onclick() {
           if (key === state.workspaceTab) return
           if (!mayLeaveEditor()) return
-          state.scheduleDrafts = []
           state.workspaceTab = key
           notices.replaceChildren()
           view()
@@ -693,19 +756,16 @@ function organizerView(workspace) {
   } else if (selected === 'years') {
     page = yearsPanel(workspace, values => action(() => api('edition', { ...context, ...values }), async result => {
       state.workspaceTab = 'event'
-      state.scheduleDrafts = []
       await refresh()
       notify(result.year + ' archived. You can now prepare the ' + result.nextYear + ' event.')
     }))
   } else if (selected === 'event') {
     const event = workspace.event
     const editor = eventEditor(workspace.city, event, update => action(() => api('event', { ...context, event: update }), async () => {
-      state.scheduleDrafts = []
       await refresh()
       notify(update.published ? 'City website updated.' : 'Draft saved.')
-    }), state.scheduleDrafts, allowedRoles, data => api('photo', { slug, edition: workspace.edition, data }))
+    }), allowedRoles, data => api('photo', { slug, edition: workspace.edition, data }))
     editor.addEventListener('input', () => { editor.dataset.unsaved = 'true' })
-    if (state.scheduleDrafts.length) editor.dataset.unsaved = 'true'
     if (workspace.edition !== 'initial' && workspace.year) {
       const start = editor.elements.namedItem('startDate')
       start.min = workspace.year + '-01-01'
@@ -720,6 +780,12 @@ function organizerView(workspace) {
       !event ? paragraph('Add the details you have now. Save a draft or publish the first version here. You can update the site as plans change.', 'subtle') : null,
       editor,
     )
+  } else if (selected === 'operations') {
+    page = operationsPanel({ workspace, email: state.me.email, save: (payload, message) =>
+      action(() => api('operations', { slug, edition: workspace.edition, ...payload }), async () => {
+        await refresh()
+        notify(message)
+      }) })
   } else if (selected === 'updates') {
     page = communicationPanel(workspace)
   } else if (selected === 'team') {
@@ -733,8 +799,9 @@ function organizerView(workspace) {
           await refresh()
           notify(spec.label + ' settings saved.')
         })) : paragraph('A website editor must save event details before you can set up applications.', 'subtle'),
-      archive ? null : paragraph(selected === 'speaker' ? 'Review submissions and save a score before selecting sessions.' : 'Review applications and approve people to give them portal access.', 'subtle'),
-      records.length ? node('div', { className: 'record-list' }, records.map(applicationReview)) : empty('There are no submissions yet.'),
+      archive ? null : paragraph(selected === 'speaker' ? 'Review proposals, invite speakers and reserve times. Confirmed talks with a time slot join the agenda automatically.' : 'Review applications and approve people to give them portal access.', 'subtle'),
+      selected === 'speaker' ? speakerTools({ workspace, records, saveFor, archived: archive, email: state.me.email }) : null,
+      records.length ? reviewList(selected, records) : empty('There are no submissions yet.'),
     )
   }
   return node('div', { className: 'layout' }, navigation, page)

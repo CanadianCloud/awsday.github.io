@@ -58,7 +58,7 @@ async function setup(permission) {
   const speaker = await applicant('apply', { slug, role: 'speaker', name: 'Sam', title: 'Logs', details: 'Speaker proposal' });
   const sponsor = await applicant('apply', { slug, role: 'sponsor', name: 'Sam', title: 'Exhibitor' });
   await owner('announcement', sponsorNotice);
-  return { store, mail, owner, committee, applicant, speaker, sponsor };
+  return { store, mail, owner, committee, applicant, speaker, sponsor, signIn, service };
 }
 
 test('website access edits public content without reading or overwriting portal settings and applications', async () => {
@@ -183,4 +183,85 @@ test('a submission cannot commit across a rollover or carry a stale edition into
   await applicant('apply', { ...application, edition: fresh.edition });
   assert.equal((await owner(workspace)).applications.length, 1);
   assert.equal((await owner(archive)).applications.length, 2);
+});
+
+test('application conversations have two sides, hide contact details and stay isolated across editions', async () => {
+  const { owner, committee, applicant, speaker, sponsor, signIn, mail } = await setup('speaker');
+  const other = await signIn('other@example.com');
+  const link = 'thread?' + new URLSearchParams({ slug, id: speaker.id });
+  const body = { slug, id: speaker.id, message: 'My private question', notify: true };
+  const before = mail.length;
+  await applicant('message', body);
+  assert.equal(mail.length, before);
+  await other(link, undefined, 403);
+  await other('message', body, 403);
+  await committee('message', { ...body, id: sponsor.id }, 403);
+  await committee('message', { ...body, message: 'A private reply' });
+  assert.equal(mail.length, before + 1);
+  assert.equal(mail.at(-1).to, 'attendee@example.com');
+  assert.doesNotMatch(mail.at(-1).body, /private reply/);
+  const thread = await applicant(link);
+  assert.deepEqual(thread.messages.map(row => row.message), [body.message, 'A private reply']);
+  assert.doesNotMatch(JSON.stringify(thread), /committee@example/);
+  assert.equal((await owner(link)).messages.at(-1).email, member);
+  const dashboard = await applicant(workspace);
+  assert.equal(dashboard.applications.find(row => row.id === speaker.id).conversation.count, 2);
+  assert.doesNotMatch(JSON.stringify(dashboard), /My private question|A private reply/);
+  const { revision } = await owner(workspace);
+  await owner('edition', { slug, year: '2027', nextYear: '2028', revision });
+  await applicant(link, undefined, 409);
+  await applicant('message', body, 409);
+  await committee(link + '&year=2027', undefined, 403);
+  assert.equal((await owner(link + '&year=2027')).messages.length, 2);
+  await owner('event', { slug, edition: '2028', revision: null, event: { ...event, startDate: '2028-05-01' } });
+  const current = await applicant('apply', { slug, edition: '2028', role: 'speaker', name: 'Sam', title: 'Logs', details: 'New' });
+  assert.equal(current.id, speaker.id);
+  assert.deepEqual((await applicant(link + '&edition=2028')).messages, []);
+});
+
+test('a revoked committee member cannot send a pending private message or trigger its email', async () => {
+  const { owner, committee, speaker, mail, store } = await setup('speaker');
+  const before = mail.length;
+  beforeCommit(store, 'THREAD#', () => owner('team', { slug, email: member, action: 'remove' }));
+  await committee('message', { slug, id: speaker.id, message: 'Hello!', notify: true }, 409);
+  assert.equal(mail.length, before);
+  const path = 'thread?' + new URLSearchParams({ slug, id: speaker.id });
+  assert.deepEqual((await owner(path)).messages, []);
+  await committee(path, undefined, 403);
+});
+
+test('a conversation longer than one page can be read in order without duplicate messages', async () => {
+  const { committee, speaker, applicant } = await setup('speaker');
+  const path = 'thread?' + new URLSearchParams({ slug, id: speaker.id });
+  for (let index = 0; index < 43; index++) {
+    await committee('message', { slug, id: speaker.id, message: 'Message ' + index });
+  }
+  const latest = await applicant(path);
+  assert.equal(latest.messages.length, 40);
+  const older = await applicant(path + '&before=' + latest.before);
+  assert.equal(older.before, null);
+  assert.deepEqual([...older.messages, ...latest.messages].map(m => m.message),
+    Array.from({ length: 43 }, (_, i) => 'Message ' + i));
+});
+
+test('approved participants upload private previews and withdrawal removes the public photo and group access', async () => {
+  const { owner, committee, speaker, sponsor, applicant, service, mail } = await setup('speaker');
+  const data = 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, 1, 2, 3, 4, 5, 255, 217]).toString('base64');
+  const upload = { slug, id: speaker.id, data };
+  await applicant('photo', upload, 403);
+  const accepted = await owner('review', { slug, id: speaker.id, status: 'approved' });
+  const { url } = await applicant('photo', upload);
+  const id = url.split('/').at(-1).slice(0, -4);
+  assert.equal(await service.getPhoto(slug, id), null);
+  await committee('photo', upload, 403);
+  await applicant('photo', { ...upload, id: sponsor.id }, 403);
+  const confirm = { slug, id: speaker.id, action: 'confirmSpeaker', name: 'Sam', bio: 'Biography', consent: true, photoUrl: url };
+  const confirmed = await applicant('participant', { ...confirm, version: accepted.version });
+  assert.equal((await service.getPhoto(slug, id)).length, 10);
+  await applicant('participant', { slug, id: speaker.id, action: 'withdrawSpeaker', confirm: true, version: confirmed.version });
+  assert.equal(await service.getPhoto(slug, id), null);
+  const before = mail.length;
+  await committee('announcement', { ...sponsorNotice, email: true, role: 'speaker' });
+  assert.equal(mail.length, before);
+  assert.doesNotMatch(JSON.stringify(await applicant(workspace)), /Private speaker brief|Exhibit hall/);
 });

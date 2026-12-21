@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Problem, applicationRole, citySlug, publicEvent, roles, validateEvent } from './event.mjs';
+import { prepareProgram } from './program.mjs';
 
-export const permissions = ['website', ...roles, 'communications'];
+export const permissions = ['website', ...roles, 'communications', 'operations'];
 export const cityKey = slug => `CITY#${slug}`;
 export const editionOf = city => city.edition ?? 'initial';
 // Keep all pre-release records in place. An edition never reuses an earlier partition.
@@ -80,13 +81,14 @@ export function createEditions({ store, getOrganizer, now, legacyCities }) {
     must(!assigned || year === assigned, 400, 'The archive year must match the current event.');
     must(nextYear > year, 400, 'Choose a later year for the next event.');
     const active = { ...city, version: randomUUID(), edition: nextYear };
-    const frozen = publicEvent(saved.event, now());
+    const { snapshot, guard } = await prepareProgram(store, eventKey(city), saved.event);
+    const frozen = publicEvent(snapshot, now());
     frozen.rsvpUrl = '';
     frozen.applicationOpen = Object.fromEntries(roles.map(role => [role, false]));
     const { title, published } = saved.event;
     await store.write(
       { pk: 'CITIES', sk: slug, version: city.version, item: active },
-      checkVersion(saved),
+      checkVersion(saved), guard,
       { pk, sk: 'ARCHIVE#' + year, version: null, item: { year, title, published, edition: editionOf(city) } },
       ...(published ? [{ pk, sk: 'PUBLIC_ARCHIVE#' + year, version: null, item: { ...directoryEntry(city), event: frozen } }] : []),
       { pk, sk: 'GITHUB' },
@@ -145,17 +147,17 @@ export function createEditions({ store, getOrganizer, now, legacyCities }) {
     const version = randomUUID();
     const listing = { pk: 'PUBLISHED', sk: slug };
     const publish = { pk: cityKey(slug), sk: 'PUBLIC_EVENT' };
+    const { snapshot, guard } = await prepareProgram(store, pk, event);
     if (event.published) {
       listing.item = directoryEntry(city);
       // Retain time windows server-side. Public responses are filtered on every read.
-      const { roleInfo, ...safe } = event;
-      publish.item = { ...directoryEntry(city), event: safe, version };
+      publish.item = { ...directoryEntry(city), event: snapshot, version };
     } else if (!legacyCities.has(slug) || city.edition) {
       publish.item = placeholder(city);
     }
     await store.write(
       { pk, sk: 'EVENT', version: existing?.version ?? null, item: { event, version, year } },
-      listing, publish, ...guards, ...extraWrites,
+      listing, publish, guard, ...guards, ...extraWrites,
     );
     if (roleOnly) return { saved: true };
     return { ...event, roleInfo: Object.fromEntries(roles.filter(r => allowed.includes(r)).map(r => [r, event.roleInfo[r]])) };

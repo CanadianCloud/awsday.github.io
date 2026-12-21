@@ -47,7 +47,7 @@ function newYear(workspace, start) {
   })
   return node('section', { className: 'stack' },
     node('h3', {}, 'Archive this event and start a new year'),
-    paragraph('Only start a new year when this event has finished. Past applications and announcements stay with their year. Any connected GitHub workflow will be disconnected.', 'subtle'),
+    paragraph('Finish signing agreements and ask participants to download their copies first. Applications, private messages, agreements and committee plans remain in the archive for the owner and Master Admin. Any connected GitHub workflow will be disconnected.', 'subtle'),
     setup, confirmation)
 }
 
