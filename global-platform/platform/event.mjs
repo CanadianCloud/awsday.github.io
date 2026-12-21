@@ -1,4 +1,5 @@
 export const roles = ['volunteer', 'sponsor', 'speaker'];
+const sectionNames = ['summary', 'dates', 'rsvp', 'venue', 'schedule', 'speakers', 'sponsors', 'photos', ...roles];
 
 export class Problem extends Error {
   constructor(status, message) {
@@ -106,10 +107,58 @@ function timezone(value) {
   return raw;
 }
 
+// Translate minute-precision local editor values into instants. Sampling both
+// sides of a possible clock change lets us reject gaps and choose the first
+// occurrence of a repeated minute, so a deadline cannot reopen in the fall.
+function localClock(zone) {
+  let formatter;
+  function wallTime(instant) {
+    const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, value]));
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+  }
+  return (value, label) => {
+    if (!zone) throw new Problem(400, 'Set an event time zone before scheduling a section.');
+    if (!/^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+      throw new Problem(400, 'Use a valid local date and time for ' + label + '.');
+    }
+    const target = Date.parse(value + ':00Z');
+    if (!Number.isFinite(target) || new Date(target).toISOString().slice(0, 16) !== value) {
+      throw new Problem(400, 'Use a valid local date and time for ' + label + '.');
+    }
+    formatter ??= new Intl.DateTimeFormat('en', {
+      timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+    const day = 86_400_000;
+    for (const sample of [target - day, target + day]) {
+      const instant = target - (wallTime(sample) - sample);
+      if (wallTime(instant) === target) return instant;
+    }
+    throw new Problem(400, 'Choose an existing local time for ' + label + ' in ' + zone + '.');
+  };
+}
+
+function sectionSettings(value = {}, zone) {
+  const sections = object(value, 'section settings');
+  const instant = localClock(zone);
+  return Object.fromEntries(sectionNames.map(name => {
+    const setting = sections[name] === undefined ? {} : object(sections[name], name + ' settings');
+    const { enabled = true } = setting;
+    if (typeof enabled !== 'boolean') throw new Problem(400, 'Choose whether to show ' + name + '.');
+    const from = text(setting.from, name + ' start', 16);
+    const until = text(setting.until, name + ' end', 16);
+    const start = from ? instant(from, name + ' start') : -Infinity;
+    const end = until ? instant(until, name + ' end') : Infinity;
+    if (end <= start) throw new Problem(400, 'The end of ' + name + ' must be after its start.');
+    return [name, { enabled, from, until }];
+  }));
+}
+
 export function validateEvent(input) {
   const event = object(input, 'event details');
   const startDate = date(event.startDate, 'event start');
   const endDate = date(event.endDate, 'event end');
+  const zone = timezone(event.timezone);
   if (startDate && endDate && endDate < startDate) throw new Problem(400, 'The event end must be on or after the start date.');
   return {
     published: event.published === true,
@@ -117,7 +166,8 @@ export function validateEvent(input) {
     summary: text(event.summary, 'event description', 2500),
     startDate,
     endDate,
-    timezone: timezone(event.timezone),
+    timezone: zone,
+    sections: sectionSettings(event.sections, zone),
     venue: text(event.venue, 'venue name', 160),
     address: text(event.address, 'venue address', 250),
     mapUrl: link(event.mapUrl, 'Map link'),
@@ -151,6 +201,11 @@ export function validateEvent(input) {
       url: link(sponsor.url, 'Sponsor website'),
       logoUrl: link(sponsor.logoUrl, 'Sponsor logo'),
     })),
+    photos: list(event.photos, 'Photos', 40, (photo) => ({
+      url: link(text(photo.url, 'photo URL', 700, true), 'Photo URL'),
+      alt: text(photo.alt, 'photo description', 180, true),
+      caption: text(photo.caption, 'photo caption', 280),
+    })),
     applicationOpen: Object.fromEntries(roles.map((role) => [role, event.applicationOpen?.[role] === true])),
     roleInfo: Object.fromEntries(roles.map((role) => [role, {
       instructions: text(event.roleInfo?.[role]?.instructions, `${role} instructions`, 4000),
@@ -159,7 +214,35 @@ export function validateEvent(input) {
   };
 }
 
-export function publicEvent(event) {
-  const { roleInfo, ...visible } = event;
-  return visible;
+// Re-evaluate every public read and every submission against the same window.
+// Unscheduled events from earlier releases keep their existing visibility.
+export function publicEvent(event, now = new Date()) {
+  const instant = localClock(event.timezone);
+  function shown(name) {
+    const rule = event.sections?.[name];
+    return rule?.enabled !== false &&
+      (!rule?.from || now >= instant(rule.from, name)) &&
+      (!rule?.until || now < instant(rule.until, name));
+  }
+  const dates = shown('dates');
+  const venue = shown('venue');
+  return {
+    published: event.published,
+    title: event.title,
+    ...(event.comingSoon ? { comingSoon: true } : {}),
+    summary: shown('summary') ? event.summary : '',
+    startDate: dates ? event.startDate : '',
+    endDate: dates ? event.endDate : '',
+    timezone: event.timezone,
+    venue: venue ? event.venue : '',
+    address: venue ? event.address : '',
+    mapUrl: venue ? event.mapUrl : '',
+    rsvpUrl: shown('rsvp') ? event.rsvpUrl : '',
+    schedule: shown('schedule') ? event.schedule ?? [] : [],
+    speakers: shown('speakers') ? event.speakers ?? [] : [],
+    sponsors: shown('sponsors') ? event.sponsors ?? [] : [],
+    photos: shown('photos') ? event.photos ?? [] : [],
+    applicationOpen: Object.fromEntries(roles.map(role =>
+      [role, event.applicationOpen?.[role] === true && shown(role)])),
+  };
 }

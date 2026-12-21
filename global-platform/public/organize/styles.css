@@ -124,8 +124,71 @@ fieldset > legend { padding-inline: .4rem; }
 .transfer-dialog { width: min(31rem, calc(100% - 2rem)); color: var(--dark); }
 .transfer-dialog::backdrop { background: rgb(10 39 29 / 55%); }
 
+.stack, .fields, .record-list, .team-member, .permission, .nav-panel, .nav-panel nav { min-width: 0; }
+.stack, .record-list { grid-template-columns: minmax(0, 1fr); }
+.nav-year { font-size: .84rem; font-weight: 950; color: var(--orange-dark); padding: .7rem .95rem; }
+.nav-panel [aria-current="page"] { box-shadow: inset 3px 0 var(--orange); }
+.permission .helper { padding-left: 2rem; }
+.permission .field-check { cursor: pointer; }
+.website-form fieldset { scroll-margin-top: 1.5rem; }
+.website-form legend { font-size: 1.15rem; font-weight: 950; }
+.website-form :is(input, textarea) { scroll-margin-bottom: 10rem; }
+.website-form .field-check { cursor: pointer; }
+.section-links { display: flex; flex-wrap: wrap; gap: .4rem .95rem; font-size: .9rem; font-weight: 800; }
+.section-links a { color: var(--green); text-decoration-color: #aabbad; }
+.section-links a:hover { text-decoration-color: var(--orange-dark); }
+.publish-actions {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  background: var(--white);
+  border-top: 1px solid var(--border);
+  padding-block: .9rem max(.9rem, env(safe-area-inset-bottom));
+}
+.website-form[data-unsaved] .publish-actions::after { content: 'Unsaved changes'; font-size: .85rem; font-weight: 800; color: var(--orange-dark); }
+.row-index { color: var(--muted); font-variant-numeric: tabular-nums; }
+.edit-row button:disabled { opacity: .4; cursor: default; }
+.editor-options { padding: .9rem 1rem; border: 1px solid var(--border); border-radius: .8rem; min-width: 0; overflow-wrap: anywhere; }
+.editor-options > summary, .window > summary { cursor: pointer; font-weight: 900; color: var(--green); }
+.editor-options > summary::marker, .window > summary::marker { color: var(--orange-dark); }
+.editor-options[open] > summary, .window[open] > summary { margin-bottom: .9rem; }
+.editor-options > .stack, .editor-options > form { margin-top: .75rem; }
+.editor-options li { overflow-wrap: anywhere; }
+.visibility {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem .8rem;
+  border-radius: .65rem;
+  padding: .65rem .8rem;
+  background: var(--green-soft);
+}
+.visibility:has(input[type=checkbox]:not(:checked)) { background: #f4ede2; }
+.window { min-width: 0; font-size: .92rem; }
+.window[open] { flex-basis: 100%; }
+.window .helper { margin-top: .5rem; }
+.window .fields { font-size: 1rem; }
+.photo-preview { width: 100%; max-height: 17rem; object-fit: contain; border-radius: .6rem; background: var(--green-soft); }
+.preview-frame [role=status]:empty { display: none; }
+.field input::file-selector-button {
+  background: var(--green-soft);
+  border: 0;
+  border-radius: .4rem;
+  color: var(--green);
+  font: inherit;
+  font-weight: 900;
+  padding: .25rem .55rem;
+  margin-right: .55rem;
+  cursor: pointer;
+}
+
+@media (min-width: 54.01rem) and (min-height: 42rem) {
+  .nav-panel { position: sticky; top: 1rem; }
+}
+
 @media (max-width: 54rem) {
-  .layout, .login-layout { grid-template-columns: 1fr; }
+  .layout, .login-layout { grid-template-columns: minmax(0, 1fr); }
   .nav-panel nav { display: flex; flex-wrap: wrap; }
   .nav-panel a, .nav-panel button { padding-inline: .7rem; }
 }
@@ -134,6 +197,16 @@ fieldset > legend { padding-inline: .4rem; }
   .container { width: calc(100% - 1.75rem); }
   .header-inner { padding-block: .6rem; }
   .account-email { max-width: 9.5rem; font-size: .875rem; }
-  .fields.two, .role-cards { grid-template-columns: 1fr; }
+  .fields.two, .role-cards { grid-template-columns: minmax(0, 1fr); }
   .context { padding: 2rem 0 2.3rem; }
+  .website-form fieldset, .edit-row, .editor-options, .record { padding: .75rem; }
+  .field input[type=datetime-local] { font-size: .95rem; padding-inline: .35rem; }
+  .edit-row .row { gap: .4rem .55rem; }
+  .publish-actions { gap: .4rem; padding-top: .6rem; }
+  .publish-actions .button { flex: auto; font-size: .93rem; padding-inline: .7rem; }
+  .website-form[data-unsaved] .publish-actions::after { display: none; }
+}
+
+@media (max-height: 30rem) {
+  .publish-actions { position: static; }
 }

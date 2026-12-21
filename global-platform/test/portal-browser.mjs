@@ -72,7 +72,7 @@ async function signIn(page, email) {
 
 test('browser workflow from city request to participant access and published speaker schedule', {
   skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST,
-  timeout: 45_000,
+  timeout: 90_000,
 }, async t => {
   const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
   const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
@@ -111,8 +111,13 @@ test('browser workflow from city request to participant access and published spe
   assert.ok((await selectedRequest.innerText()).includes(leadershipNotes));
   await admin.getByRole('button', { name: 'Approve Halifax' }).click();
   await admin.getByText('Approved', { exact: true }).waitFor();
+  await volunteer.goto('https://halifax.awsday.org/');
+  await volunteer.getByText('Coming soon', { exact: true }).waitFor();
+  assert.ok(mailbox.some(item => item.to === organizerEmail && item.body.includes('/organize/?city=halifax')));
 
   await organizer.goto(origin + '/organize/?city=halifax');
+  await organizer.getByLabel('Start date', { exact: true }).fill('2027-04-01');
+  await organizer.getByLabel('Event timezone').fill('America/Halifax');
   await organizer.getByLabel('Event title').fill('AWS Community Day Halifax');
   await organizer.getByLabel(/RSVP link/i).fill('https://luma.com/halifax-aws');
   await organizer.getByLabel('Venue name').fill('Harbour Conference Centre');
@@ -251,5 +256,73 @@ test('browser workflow from city request to participant access and published spe
   await coOrganizer.getByRole('button', { name: 'Organizer team' }).click();
   await coOrganizer.getByRole('button', { name: 'Transfer ownership to ' + organizerEmail }).waitFor();
   assert.equal(await coOrganizer.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  // The new owner can limit the former owner to the volunteer portal.
+  const access = coOrganizer.locator('article').filter({ hasText: organizerEmail });
+  await access.getByText('Edit responsibilities').click();
+  for (const permission of ['website', 'speaker', 'sponsor', 'communications']) {
+    await access.locator('[name="' + permission + '"]').uncheck();
+  }
+  await access.locator('[name=volunteer]').check();
+  await access.getByRole('button', { name: 'Save responsibilities' }).click();
+  await coOrganizer.getByText('Committee responsibilities updated.').waitFor();
+  await organizer.reload();
+  await organizer.getByText('Val Volunteer', { exact: true }).waitFor();
+  for (const name of ['Event website', 'Sponsors', 'Speaker proposals', 'Event years']) {
+    assert.equal(await organizer.getByRole('button', { name, exact: true }).count(), 0);
+  }
+  await organizer.getByText('Volunteer applications and portal settings').click();
+  await organizer.locator('[name="volunteer.instructions"]').fill('Your second shift starts at 10:00.');
+  await organizer.getByRole('button', { name: 'Save volunteer settings' }).click();
+  await organizer.getByText('Volunteer settings saved.').waitFor();
+  await volunteer.goto(origin + '/organize/?city=halifax&role=volunteer');
+  await volunteer.getByText('Your second shift starts at 10:00.').waitFor();
+
+  // Schedule a closing date, hide an existing session and change the carousel order.
+  await coOrganizer.reload();
+  await coOrganizer.getByLabel('Show schedule').uncheck();
+  const speakerWindow = coOrganizer.locator('.visibility').filter({ has: coOrganizer.locator('[name="speaker.open"]') });
+  await speakerWindow.getByText('Set dates').click();
+  await speakerWindow.getByLabel('Close at').fill('2020-03-01T17:00');
+  const photos = coOrganizer.locator('#edit-photos');
+  await photos.getByRole('button', { name: 'Add photo' }).click();
+  await photos.locator('input[type=file]').setInputFiles({
+    name: 'sample.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  });
+  await photos.locator('.photo-preview').waitFor();
+  await photos.locator('.photo-preview').evaluate(image => image.decode());
+  await photos.locator('[name="photos.0.alt"]').fill('Welcome reception');
+  await photos.getByRole('button', { name: 'Add photo' }).click();
+  await photos.locator('[name="photos.1.url"]').fill(origin + '/assets/city-toronto.jpg');
+  await photos.locator('[name="photos.1.alt"]').fill('Toronto skyline');
+  await photos.getByRole('button', { name: 'Move up' }).last().click();
+  assert.equal(await coOrganizer.evaluate(() => document.documentElement.scrollWidth), 390);
+  await coOrganizer.getByRole('button', { name: 'Update public site' }).click();
+  await coOrganizer.getByText('City website updated.', { exact: true }).waitFor();
+  await speaker.goto('https://halifax.awsday.org/');
+  assert.equal(await speaker.locator('#schedule').count(), 0);
+  assert.equal(await speaker.getByRole('link', { name: /submit a session/i }).count(), 0);
+  assert.equal(await speaker.locator('#photo-strip img').first().getAttribute('alt'), 'Toronto skyline');
+  await speaker.getByRole('button', { name: 'Next photo' }).click();
+  await speaker.getByAltText('Welcome reception').waitFor();
+
+  // Annual rollover freezes public content and keeps private records in the old edition.
+  await coOrganizer.getByRole('button', { name: 'Event years' }).click();
+  await coOrganizer.getByRole('button', { name: 'Review year change' }).click();
+  await coOrganizer.getByRole('button', { name: 'Archive and start new year' }).click();
+  await coOrganizer.getByText(/2027 archived/).waitFor();
+  await coOrganizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
+  await coOrganizer.getByText('There are no submissions yet.').waitFor();
+  await coOrganizer.getByRole('button', { name: 'Event years' }).click();
+  await coOrganizer.getByRole('link', { name: 'View records' }).click();
+  await coOrganizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
+  await coOrganizer.getByText('Val Volunteer', { exact: true }).waitFor();
+  assert.equal(await coOrganizer.getByRole('button', { name: 'Save review' }).count(), 0);
+  await speaker.goto('https://halifax.awsday.org/');
+  await speaker.getByText('Coming soon', { exact: true }).waitFor();
+  await speaker.locator('footer a[href$="/past-events/2027/"]').click();
+  await speaker.getByText('2027 archive', { exact: true }).waitFor();
+  assert.equal(await speaker.getByRole('link', { name: /RSVP on Luma/i }).count(), 0);
   assert.deepEqual(errors, []);
 });

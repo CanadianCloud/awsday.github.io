@@ -10,11 +10,11 @@ const adminEmail = 'admin@example.com';
 const reviewEmail = 'reviewer@example.com';
 const masterAdminEmail = 'master@example.com';
 
-function fixture({ send = async () => {} } = {}) {
+function fixture({ send = async () => {}, now } = {}) {
   const mail = [];
   const store = createMemoryStore();
   const service = createService({
-    store,
+    store, now,
     mailer: { async send(message) { await send(message); mail.push(message); } },
     admins: [adminEmail],
     reviewEmail,
@@ -250,6 +250,77 @@ test('organizers submit city requests, then control draft and public city conten
   await publicVisitor.denied('city?slug=halifax');
 });
 
+test('public approval, duplicate checks, failed welcome retry and a draft use one city address', async () => {
+  let failing = true;
+  const { service, mail } = fixture({ send: async message => {
+    if (failing && message.subject.includes('site is ready')) throw new Error('simulated mail failure');
+  } });
+  const admin = browser(service), owner = browser(service), other = browser(service);
+  await login(admin, mail, masterAdminEmail);
+  await login(owner, mail, 'team@example.com');
+  await login(other, mail, 'other@example.com');
+  const slug = 'halifax';
+  const request = cityRequest(slug);
+  await owner.denied('city-request', { ...request, groupUrl: 'https://halifax.awsday.org/' });
+  await owner.ok('city-request', request);
+  assert.equal((await other.denied('city-request', request)).status, 409);
+  assert.equal(await service.getPublicEvent(slug), null);
+  const approval = await admin.ok('approve-city', { slug });
+  assert.equal(approval.ownerNotificationStatus, 'failed');
+  assert.equal((await other.denied('city-request', request)).status, 409);
+  assert.equal((await admin.ok('admin')).requests[0].ownerNotificationStatus, 'failed');
+  assert.equal((await owner.ok('workspace?slug=halifax')).owner, true);
+  assert.equal((await service.getPublicEvent(slug)).event.comingSoon, true);
+  await owner.ok('event', { slug, event: draftEvent() });
+  assert.doesNotMatch(JSON.stringify(await service.getPublicEvent(slug)), /Harbour|Avery|example.com/);
+  failing = false;
+  await Promise.all([admin.ok('approve-city', { slug }), admin.ok('approve-city', { slug })]);
+  const sent = mail.filter(m => m.subject.includes('site is ready'));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, 'team@example.com');
+  assert.ok(sent[0].body.includes('https://awsday.org/organize/?city=halifax'));
+});
+
+test('a scheduled deadline closes the server form and a frozen archive cannot reopen', async () => {
+  let now = new Date('2027-03-01T19:59:58Z');
+  const { service, mail } = fixture({ now: () => now });
+  const admin = browser(service), applicant = browser(service);
+  await login(admin, mail, masterAdminEmail);
+  await login(applicant, mail, 'applicant@example.com');
+  const slug = 'halifax';
+  const owner = await onboard(service, mail, admin, slug);
+  const event = draftEvent(true);
+  event.sections = { speaker: { until: '2027-03-01T16:00' }, schedule: { from: '2027-04-01T16:00' } };
+  await owner.ok('event', {slug, event});
+  assert.equal((await service.getPublicEvent(slug)).event.applicationOpen.speaker, true);
+  now = new Date('2027-03-01T20:00:00Z');
+  const request = {slug, name:'Person', title:'First', details:'A talk', role:'speaker'};
+  assert.equal((await applicant.denied('apply', request)).status, 409);
+  assert.equal((await applicant.ok('workspace?slug=halifax')).event.applicationOpen.speaker, false);
+  await applicant.ok('apply', { ...request, role: 'volunteer' });
+  const before = await owner.ok('workspace?slug=halifax');
+  await owner.denied('event', {slug, event:{...event, startDate:'2026-03-01'}});
+  await owner.denied('edition', {slug, year:'2027', nextYear:'2028', revision:'stale'});
+  await owner.ok('edition', {slug, year:'2027', nextYear:'2028', revision:before.revision});
+  await owner.denied('event', {slug, event});
+  const next = await owner.ok('workspace?slug=halifax');
+  assert.equal(next.year,'2028');
+  assert.deepEqual(next.applications, []);
+  assert.equal((await owner.ok('workspace?slug=halifax&year=2027')).applications.length,1);
+  await applicant.denied('workspace?slug=halifax&year=2027');
+  now = new Date('2028-05-05T20:00:00Z');
+  const archive = await applicant.ok('city?slug=halifax&year=2027');
+  assert.equal(archive.event.rsvpUrl, '');
+  assert.deepEqual(archive.event.schedule, []);
+  assert.ok(!Object.values(archive.event.applicationOpen).some(Boolean));
+  assert.doesNotMatch(JSON.stringify(archive),/applicant@example|roleInfo|whatsapp/);
+  await owner.ok('event', { slug, edition: '2028', revision: null, event: {
+    published:true, title:'Next year', applicationOpen:{volunteer:true},
+  } });
+  await applicant.ok('apply', { ...request, role:'volunteer', edition:'2028' });
+  assert.equal((await owner.ok('workspace?slug=halifax')).applications.length, 1);
+});
+
 test('a city owner can add and remove a co-organizer without transferring ownership', async () => {
   const { service, mail } = fixture();
   const admin = browser(service);
@@ -432,7 +503,9 @@ test('direct app approval grants one workspace and retries preserve transferred 
   const original = await store.get('CITIES', slug);
   assert.equal(original.ownerEmail, 'owner@example.com');
   assert.equal(original.createdAt, approvedCityEvent().params.createdAt);
-  assert.equal(mail.length, 0);
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].to, 'owner@example.com');
+  assert.ok(mail[0].body.includes('https://awsday.org/organize/?city=' + slug));
   const owner = browser(service);
   const successor = browser(service);
   const master = browser(service);

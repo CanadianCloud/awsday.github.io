@@ -2,14 +2,27 @@ import {
   badge, button, checkbox, externalUrl, field, form, labeledValue, link, node,
   panel, paragraph, portalUrl, roles, value, viewCityUrl,
 } from './dom.js'
-import { eventEditor } from './event-editor.js'
+import { eventEditor, portalEditor } from './event-editor.js'
+import { githubPanel } from './github.js'
+import { archivedEvent, yearsPanel } from './years.js'
 
 const params = new URLSearchParams(location.search)
 const slug = params.get('city') || ''
+const archiveYear = /^\d{4}$/.test(params.get('year')) ? params.get('year') : ''
 const cityPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const role = Object.hasOwn(roles, params.get('role')) ? params.get('role') : ''
 const reviewSlug = params.get('review') || ''
 const requestedPage = params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
+const permissions = {
+  website: ['Event website', 'Edit and publish the public page, schedule, speaker profiles, sponsor logos and photos.'],
+  speaker: ['Speakers', 'Manage session submissions, reviews and speaker communications.'],
+  sponsor: ['Sponsors', 'Manage sponsorship applications and sponsor communications.'],
+  volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
+  communications: ['Communications', 'Post updates and email any approved participant group.'],
+}
+function can(workspace, permission) {
+  return workspace.organizer && (workspace.canManageTeam || (workspace.permissions ?? Object.keys(permissions)).includes(permission))
+}
 const statusOptions = [
   ['submitted', 'Submitted'],
   ['shortlisted', 'Shortlisted'],
@@ -47,6 +60,10 @@ async function api(path, payload) {
 function notify(message, error = false) {
   notices.replaceChildren(paragraph(message, error ? 'error' : ''))
   notices.scrollIntoView({ block: 'nearest' })
+}
+
+function mayLeaveEditor() {
+  return !content.querySelector('.website-form[data-unsaved]') || window.confirm('Leave the editor and discard unsaved changes?')
 }
 
 async function action(promise, success) {
@@ -87,6 +104,7 @@ function renderAccount() {
     button('Sign out', {
       className: 'button quiet small',
       onclick: async event => {
+        if (!mayLeaveEditor()) return
         const control = event.currentTarget
         control.disabled = true
         await action(() => api('logout', {}), async () => {
@@ -200,9 +218,11 @@ function requestForm() {
     country: value(data, 'country'),
     groupUrl: value(data, 'groupUrl'),
     leadershipNotes: value(data, 'leadershipNotes'),
-  }), async () => {
+  }), async request => {
     await refresh()
-    notify('City request submitted and pending review. Check this portal for the decision.')
+    notify(request.status === 'approved'
+      ? 'This city has already been approved. Check your workspaces below.'
+      : 'City request submitted and pending review. Check this portal for the decision.')
   }),
   node('div', { className: 'fields two' },
     field('City name', 'name', { required: true, maxLength: 100 }),
@@ -237,7 +257,7 @@ function requestList(requests = []) {
         badge(item.status),
       ),
       paragraph(item.slug + '.awsday.org', 'subtle'),
-      item.status === 'pending' ? paragraph('A reviewer will verify your group leadership before you can create the city site.', 'subtle') : null,
+      item.status === 'pending' ? paragraph('A reviewer will verify your group leadership. After approval, you’ll get an email with a link to your new website and workspace.', 'subtle') : null,
       item.status === 'approved' && state.me.cities.some(city => city.slug === item.slug && city.organizer)
         ? link('Open city workspace', portalUrl(item.slug)) : null,
     ))) : null
@@ -248,7 +268,7 @@ function globalView() {
   const administering = requestedPage === 'admin'
   if (!state.me) {
     labelAndHeading('AWS Day', requesting ? 'Bring Community Day to your city' : administering ? 'Review city requests' : 'Community Day portal',
-      requesting ? 'Request a city address for your community and get a workspace for organizing the event.'
+      requesting ? 'Sign in with your email to request a city address. You can manage the entire site here, without a GitHub account.'
         : administering ? 'Sign in as a platform administrator to review city requests.'
           : 'Work on your event, submit a session, or find information your organizers have shared.')
     return node('div', { className: 'login-layout' },
@@ -273,7 +293,9 @@ function globalView() {
   )
   const contents = node('div', { className: 'stack' })
   if (requesting) {
-    contents.append(panel('Your city and community', requestForm()))
+    contents.append(panel('Your city and community',
+      paragraph('Once approved, your city gets a coming-soon page. Follow the email link to edit and publish the event here.', 'subtle'),
+      requestForm()))
   } else if (administering) {
     contents.append(adminPanel())
   } else if (master) {
@@ -302,6 +324,7 @@ function adminPanel() {
   const reviewed = requests.filter(item => item.status !== 'pending')
   function requestRecord(item) {
     const groupUrl = externalUrl(item.groupUrl)
+    const failedWelcome = item.status === 'approved' && item.ownerNotificationStatus === 'failed'
     return node('article', {
       className: 'record stack compact',
       id: item === selected ? 'selected-city-request' : null,
@@ -316,14 +339,29 @@ function adminPanel() {
       item.leadershipNotes ? node('p', { className: 'multiline' }, node('strong', {}, 'Leadership verification notes'), '\n', item.leadershipNotes) : null,
       item.details ? node('p', { className: 'multiline' }, node('strong', {}, 'Older request notes'), '\n', item.details) : null,
       item.reviewNotificationStatus === 'failed' ? paragraph('The reviewer notification email could not be sent.', 'subtle') : null,
+      failedWelcome ? node('div', { className: 'row' },
+        paragraph('The City Owner’s welcome email failed to send.', 'subtle'),
+        button('Retry welcome email', {
+          className: 'button secondary small',
+          onclick: event => {
+            const control = event.currentTarget
+            control.disabled = true
+            action(() => api('approve-city', { slug: item.slug }), async result => {
+              await refresh()
+              const failed = result.ownerNotificationStatus !== 'sent'
+              notify(failed ? 'Email delivery is still unconfirmed.' : 'Welcome email sent.', failed)
+            }).finally(() => { control.disabled = false })
+          },
+        })) : null,
       state.me.masterAdmin && item.status === 'approved' ? link('Manage ' + item.name, portalUrl(item.slug)) : null,
       item.status === 'pending' ? form((data, element, submitter) => {
         const approving = submitter?.value !== 'decline'
-        return action(() => api(approving ? 'approve-city' : 'decline-city', { slug: item.slug }), async () => {
+        return action(() => api(approving ? 'approve-city' : 'decline-city', { slug: item.slug }), async result => {
           await refresh()
+          const failed = result.ownerNotificationStatus === 'failed'
           notify(approving
-            ? item.slug + '.awsday.org has been approved. The City Owner can now publish the event.'
-            : 'Request for ' + item.slug + '.awsday.org declined.')
+            ? item.slug + '.awsday.org has been approved. ' + (failed ? 'Retry the welcome email under Reviewed requests.' : 'The City Owner can now edit their website.')
+            : 'Request for ' + item.slug + '.awsday.org declined.', failed)
         })
       }, node('div', { className: 'row' },
         button('Approve ' + item.name, { type: 'submit', value: 'approve' }),
@@ -342,7 +380,7 @@ function adminPanel() {
 function participantApplication(selectedRole) {
   const info = roles[selectedRole]
   return form(data => action(() => api('apply', {
-    slug,
+    slug, edition: state.workspace.edition,
     role: selectedRole,
     name: value(data, 'name'),
     details: value(data, 'details'),
@@ -408,8 +446,11 @@ function applicationReview(record) {
     ),
     record.track ? paragraph(record.track, 'subtle') : null,
     record.details ? paragraph(record.details, 'multiline') : null,
-    form(data => action(() => api('review', {
-      slug,
+    state.workspace.archived ? node('div', { className: 'line' },
+      isSpeaker && record.score != null ? labeledValue('Score', record.score) : null,
+      record.notes ? paragraph(record.notes, 'multiline') : null,
+    ) : form(data => action(() => api('review', {
+      slug, edition: state.workspace.edition,
       id: record.id,
       status: value(data, 'status'),
       score: value(data, 'score') ? Number(value(data, 'score')) : null,
@@ -431,7 +472,7 @@ function applicationReview(record) {
     checkbox('Email the applicant if the status changes', 'email'),
     node('div', { className: 'row' },
       button('Save review', { type: 'submit', className: 'button secondary' }),
-      isSpeaker && record.status === 'approved' ? button('Add to schedule', {
+      isSpeaker && record.status === 'approved' && can(state.workspace, 'website') ? button('Add to schedule', {
         className: 'button quiet',
         onclick() {
           const alreadyScheduled = [...(state.workspace?.event?.schedule || []), ...state.scheduleDrafts]
@@ -468,10 +509,13 @@ function announcementList(items) {
 }
 
 function communicationPanel(workspace) {
+  if (workspace.archived) return panel('Organizer updates',
+    workspace.announcements?.length ? announcementList(workspace.announcements) : empty('No updates were posted that year.'))
+  const audiences = Object.keys(roles).filter(role => can(workspace, role) || can(workspace, 'communications'))
   return panel('Message approved participants',
     paragraph('Updates appear in the selected role’s portal. You can also email the approved participants in that role.', 'subtle'),
     form(data => action(() => api('announcement', {
-      slug,
+      slug, edition: workspace.edition,
       role: value(data, 'role'),
       subject: value(data, 'subject'),
       body: value(data, 'body'),
@@ -482,8 +526,8 @@ function communicationPanel(workspace) {
     }),
     field('Audience', 'role', {
       type: 'select',
-      items: Object.entries(roles).map(([key, spec]) => [key, spec.plural]),
-      value: 'volunteer',
+      items: audiences.map(key => [key, roles[key].plural]),
+      value: audiences[0],
     }),
     field('Subject', 'subject', { required: true, maxLength: 150 }),
     field('Message', 'body', { type: 'textarea', required: true, maxLength: 5000 }),
@@ -520,22 +564,61 @@ function confirmTransfer(workspace, owner, recipient) {
   node('h2', { id: 'transfer-title' }, 'Transfer ownership of ' + workspace.city.name + '?'),
   node('p', { id: 'transfer-description' },
     node('strong', {}, recipient.email), ' will become the sole City Owner of ', workspace.city.slug, '.awsday.org. ',
-    node('strong', {}, owner.email), ' will become a Co-organizer.',
+    node('strong', {}, owner.email), ' will become a Co-organizer with all committee responsibilities.',
+    workspace.github ? ' The GitHub publishing connection will be removed.' : null,
   ),
   node('div', { className: 'row end' }, cancel, confirm)))
   content.append(dialog)
   dialog.showModal()
 }
 
+function accessForm(member) {
+  const selected = member ? member.permissions ?? Object.keys(permissions) : ['website']
+  const options = node('fieldset', { className: 'stack compact' },
+    node('legend', {}, 'Committee responsibilities'),
+    Object.entries(permissions).map(([key, [title, help]]) =>
+      node('div', { className: 'permission' }, checkbox(title, key, selected.includes(key)), paragraph(help, 'helper'))),
+  )
+  const editor = form(data => {
+    const grants = Object.keys(permissions).filter(key => data.has(key))
+    const email = member?.email || value(data, 'email').toLowerCase()
+    if (!member && state.workspace.team.some(person => person.email === email)) {
+      notify('This person already belongs to the team. Manage their existing access above.', true)
+      return
+    }
+    if (!grants.length) {
+      notify('Choose at least one committee responsibility.', true)
+      return
+    }
+    return action(() => api('team', {
+      slug,
+      email,
+      action: member ? 'permissions' : 'add',
+      permissions: grants,
+    }), async () => {
+      await refresh()
+      notify(member ? 'Committee responsibilities updated.' : 'Co-organizer access granted.')
+    })
+  },
+  member ? null : field('Co-organizer email address', 'email', { type: 'email', required: true, maxLength: 254 }),
+  options,
+  node('div', { className: 'row' }, button(member ? 'Save responsibilities' : 'Add Co-organizer', { type: 'submit' })))
+  return member ? node('details', { className: 'editor-options' },
+    node('summary', {}, 'Edit responsibilities'), editor) : editor
+}
+
 function teamPanel(workspace) {
   const team = workspace.team || []
   const owner = team.find(member => member.role === 'owner')
   const canManage = workspace.canManageTeam ?? workspace.owner
-  const members = team.map(member => node('article', { className: 'record row spread' },
+  const members = team.map(member => node('article', { className: 'record stack compact' },
     node('div', { className: 'team-member' },
       node('strong', {}, member.email),
       paragraph(member.role === 'owner' ? 'City Owner' : 'Co-organizer', 'subtle'),
+      member.role === 'owner' ? paragraph('All responsibilities and team management', 'helper')
+        : paragraph((member.permissions ?? Object.keys(permissions)).map(key => permissions[key][0]).join(' · '), 'helper'),
     ),
+    canManage && member.role === 'organizer' ? accessForm(member) : null,
     canManage && member.role === 'organizer' ? node('div', { className: 'row' },
       owner && workspace.ownershipVersion ? button('Transfer ownership', {
         className: 'button secondary small',
@@ -546,6 +629,7 @@ function teamPanel(workspace) {
         className: 'button danger small',
         'aria-label': 'Remove Co-organizer access for ' + member.email,
         onclick: event => {
+          if (!window.confirm('Remove committee access for ' + member.email + ' in ' + workspace.city.name + '?')) return
           const control = event.currentTarget
           control.disabled = true
           action(() => api('team', { slug, email: member.email, action: 'remove' }), async () => {
@@ -562,34 +646,37 @@ function teamPanel(workspace) {
       ? paragraph('Add a Co-organizer before transferring ownership of this city.', 'subtle') : null,
     canManage ? node('div', { className: 'stack line' },
       node('h3', {}, 'Add a Co-organizer'),
-      paragraph('Co-organizers can edit the event, review applications and send updates. Share the workspace link so they can sign in with the email you add.', 'subtle'),
+      paragraph('Choose what this person can manage, then share the workspace link. They sign in with the email you add. Responsibilities carry over into the next event year.', 'subtle'),
       link('Workspace link', portalUrl(slug)),
-      form(data => action(() => api('team', { slug, email: value(data, 'email'), action: 'add' }), async () => {
-        await refresh()
-        notify('Co-organizer access granted.')
-      }),
-      field('Co-organizer email address', 'email', { type: 'email', required: true, maxLength: 254 }),
-      node('div', { className: 'row' }, button('Add Co-organizer', { type: 'submit' }))),
+      accessForm(),
     ) : null,
+    canManage ? githubPanel(workspace, api, action, notify) : null,
   )
 }
 
 function organizerView(workspace) {
+  const archive = workspace.archived
+  const allowedRoles = Object.keys(roles).filter(key => can(workspace, key))
   const sections = [
-    ['event', 'Event website'],
-    ['volunteer', 'Volunteers'],
-    ['sponsor', 'Sponsors'],
-    ['speaker', 'Speaker proposals'],
-    ['updates', 'Updates and email'],
-    ['team', 'Organizer team'],
-  ]
+    can(workspace, 'website') && ['event', archive ? 'Event archive' : 'Event website'],
+    ...allowedRoles.map(role => [role, role === 'speaker' ? 'Speaker proposals' : roles[role].plural]),
+    (allowedRoles.length || can(workspace, 'communications')) && ['updates', archive ? 'Past updates' : 'Updates and email'],
+    !archive && workspace.canManageTeam && ['years', 'Event years'],
+    !archive && ['team', 'Organizer team'],
+  ].filter(Boolean)
+  if (!sections.some(([key]) => key === state.workspaceTab)) state.workspaceTab = sections[0][0]
   const navigation = node('aside', { className: 'panel nav-panel' },
+    node('div', { className: 'nav-year' }, archive ? workspace.year + ' · Read only' : workspace.year ? workspace.year + ' · Current' : 'Current event'),
     node('nav', { 'aria-label': 'Event management' },
+      archive ? link('Back to current event', portalUrl(slug)) : null,
       workspace.masterAdmin ? link('All city workspaces', '/organize/') : null,
       workspace.masterAdmin ? link('Review city requests', '/organize/?admin=1') : null,
       sections.map(([key, title]) => button(title, {
         'aria-current': state.workspaceTab === key ? 'page' : null,
         onclick() {
+          if (key === state.workspaceTab) return
+          if (!mayLeaveEditor()) return
+          state.scheduleDrafts = []
           state.workspaceTab = key
           notices.replaceChildren()
           view()
@@ -600,19 +687,38 @@ function organizerView(workspace) {
   )
   let page
   const selected = state.workspaceTab
-  if (selected === 'event') {
+  const context = { slug, edition: workspace.edition, revision: workspace.revision }
+  if (archive && selected === 'event') {
+    page = archivedEvent(workspace)
+  } else if (selected === 'years') {
+    page = yearsPanel(workspace, values => action(() => api('edition', { ...context, ...values }), async result => {
+      state.workspaceTab = 'event'
+      state.scheduleDrafts = []
+      await refresh()
+      notify(result.year + ' archived. You can now prepare the ' + result.nextYear + ' event.')
+    }))
+  } else if (selected === 'event') {
     const event = workspace.event
+    const editor = eventEditor(workspace.city, event, update => action(() => api('event', { ...context, event: update }), async () => {
+      state.scheduleDrafts = []
+      await refresh()
+      notify(update.published ? 'City website updated.' : 'Draft saved.')
+    }), state.scheduleDrafts, allowedRoles, data => api('photo', { slug, edition: workspace.edition, data }))
+    editor.addEventListener('input', () => { editor.dataset.unsaved = 'true' })
+    if (state.scheduleDrafts.length) editor.dataset.unsaved = 'true'
+    if (workspace.edition !== 'initial' && workspace.year) {
+      const start = editor.elements.namedItem('startDate')
+      start.min = workspace.year + '-01-01'
+      start.max = workspace.year + '-12-31'
+    }
     page = panel('Event website',
       node('div', { className: 'row' },
         node('span', { className: 'slug-preview' }, workspace.city.slug + '.awsday.org'),
         node('span', { className: 'badge' }, event?.published ? 'Published' : 'Draft'),
-        event?.published ? link('View live city site', viewCityUrl(slug)) : null,
+        node('a', { href: viewCityUrl(slug), target: '_blank', rel: 'noopener noreferrer' }, 'View city site ↗'),
       ),
-      eventEditor(workspace.city, event, update => action(() => api('event', { slug, event: update }), async () => {
-        state.scheduleDrafts = []
-        await refresh()
-        notify(update.published ? 'City website updated.' : 'Draft saved.')
-      }), state.scheduleDrafts),
+      !event ? paragraph('Add the details you have now. Save a draft or publish the first version here. You can update the site as plans change.', 'subtle') : null,
+      editor,
     )
   } else if (selected === 'updates') {
     page = communicationPanel(workspace)
@@ -622,7 +728,12 @@ function organizerView(workspace) {
     const records = (workspace.applications || []).filter(application => application.role === selected)
     const spec = roles[selected]
     page = panel(selected === 'speaker' ? 'Speaker proposals' : spec.plural,
-      paragraph(selected === 'speaker' ? 'Review submissions and save a score before selecting sessions.' : 'Review applications and approve people to give them portal access.', 'subtle'),
+      archive ? paragraph('Applications from ' + workspace.year + ' are read only.', 'subtle')
+        : workspace.event ? portalEditor(workspace.event, selected, values => action(() => api('role-settings', { ...context, ...values }), async () => {
+          await refresh()
+          notify(spec.label + ' settings saved.')
+        })) : paragraph('A website editor must save event details before you can set up applications.', 'subtle'),
+      archive ? null : paragraph(selected === 'speaker' ? 'Review submissions and save a score before selecting sessions.' : 'Review applications and approve people to give them portal access.', 'subtle'),
       records.length ? node('div', { className: 'record-list' }, records.map(applicationReview)) : empty('There are no submissions yet.'),
     )
   }
@@ -643,7 +754,8 @@ function cityView() {
       : node('div', { className: 'login-layout' }, loginForm(), panel('Opening your city workspace', paragraph('Sign in to access any workspace that belongs to you.', 'subtle')))
   }
   labelAndHeading('AWS Community Day · ' + city.name,
-    selected ? selected.label + ' portal' : state.workspace?.organizer ? cityRole(state.workspace) + ' workspace' : 'Event portal',
+    state.workspace?.archived ? state.workspace.year + ' archive'
+      : selected ? selected.label + ' portal' : state.workspace?.organizer ? cityRole(state.workspace) + ' workspace' : 'Event portal',
     selected && !state.me ? 'Verify your email to continue.' : null)
   if (!state.me) {
     return node('div', { className: 'login-layout' },
@@ -656,7 +768,7 @@ function cityView() {
   }
   const workspace = state.workspace
   if (!workspace) return panel('City workspace unavailable', link('Return to your portal', '/organize/'))
-  if (workspace.organizer && !selected) return organizerView(workspace)
+  if (workspace.organizer && (!selected || workspace.archived)) return organizerView(workspace)
   if (selected) {
     const ownApplications = workspace.organizer
       ? (workspace.applications || []).filter(application => application.email === state.me.email)
@@ -685,7 +797,7 @@ async function refresh() {
     if (slug && cityPattern.test(slug)) {
       const cityQuery = '?slug=' + encodeURIComponent(slug)
       if (me) {
-        state.workspace = await api('workspace' + cityQuery)
+        state.workspace = await api('workspace' + cityQuery + (archiveYear ? '&year=' + archiveYear : ''))
       } else {
         try {
           state.publicInfo = await api('city' + cityQuery)
@@ -716,5 +828,12 @@ async function refresh() {
     }
   }
 }
+
+window.addEventListener('beforeunload', event => {
+  if (content.querySelector('.website-form[data-unsaved]')) {
+    event.preventDefault()
+    event.returnValue = true
+  }
+})
 
 refresh()

@@ -4,23 +4,41 @@ AWS Day gives local AWS community organizers a public `city.awsday.org` event si
 
 ## Organizer workflow
 
-1. Sign in using a code sent to your email, then request a city address.
-2. A platform administrator approves the request. Toronto, Victoria and Vancouver are reserved for the teams already running those sites.
-3. Add trusted co-organizers by email, then set up and publish the current event. Add its date and time zone, venue and map, Luma or Meetup RSVP link, schedule, speakers and sponsors. Open each participant application when it is ready.
+1. [Request a city address](https://awsday.org/organize/?request=1). Sign in with an email code and provide the user group link and leadership evidence. Both organizer sites direct new requests to this one registry. Pending and approved city addresses are protected.
+2. A platform administrator [reviews the request](https://awsday.org/organize/?admin=1). Approval creates the city and a public coming-soon page together. The owner receives an email with the website address and a link to the editor. Reviewers can retry a failed welcome from the reviewed list. Toronto, Victoria and Vancouver retain their existing Canadian sites until first publication.
+3. Set up the event using the web editor. Add the date, time zone, venue and map, Luma or Meetup RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
 4. Review volunteer signups, sponsorship interest and session proposals. Publish role-specific instructions and announcements for approved participants. Optionally email the approved members of that role and share a volunteer group-chat link.
 5. Add accepted talks and speakers to the event programme and publish it when ready.
 
-The first release supports one current event per city. Speaker management includes a call for proposals, scoring, private review notes, decisions and programme publishing. The portal records a shared score and decision per submission.
+### Visibility and annual events
+
+Each content section can be hidden, shown, or scheduled. The server evaluates opening and closing times on each page load and form submission in the selected event time zone. The opening minute is included and the closing minute excluded. The editor rejects missing daylight-saving minutes and uses the first occurrence of any repeated minute. Hidden content stays in the editor. Unpublishing a current event closes applications and restores a placeholder for new city sites.
+
+Under **Event years**, the owner or Master Admin can archive the current year and start a later one. Confirm the year before continuing. Published editions freeze only the currently visible content at `/past-events/YYYY/` and disable applications and RSVP. The footer lists published editions. Draft archives remain private. Participant records and communications are kept in the old edition. The owner and Master Admin can view those records read-only. Committee responsibilities carry forward. A GitHub connection does not.
+
+The first edition retains the original storage keys. Subsequent editions have separate partitions. No bulk data migration is required.
 
 ## Access and transfers
 
 A verified Master Admin can see the city request queue and every approved workspace. Reviewers can decide requests. Their city access comes from their own memberships.
 
-Each city has one City Owner. The owner and Co-organizers share event publishing, application review and update permissions. Only the owner or Master Admin can add or remove Co-organizers and transfer ownership. In the city team, choose **Transfer ownership** beside an existing Co-organizer and confirm. The former owner becomes a Co-organizer. An atomic update checks the city version and membership again at confirmation. Application history stays with the original applicant.
+Each city has one City Owner. Only the owner or Master Admin can manage the team and transfer ownership. In **Organizer team**, assign any combination of five responsibilities.
+
+| Responsibility | Access |
+| --- | --- |
+| Event website | Edit, publish, upload photos and manage the agenda, speaker profiles and sponsor logos |
+| Speakers | Manage speaker applications and their deadlines, review proposals, post instructions and contact approved speakers |
+| Sponsors | Manage sponsorship enquiries, sponsor portal settings and updates |
+| Volunteers | Manage signups, volunteer portal settings and updates |
+| Communications | Send updates to any approved group without viewing individual applications |
+
+Grant both Event website and Speakers to someone who reviews proposals and schedules accepted talks. Existing co-organizers retain their previous access until their permissions are edited. To transfer ownership, choose an existing co-organizer and confirm. The former owner becomes a co-organizer with all five responsibilities. Application history stays with the original applicant.
 
 A speaker, volunteer or sponsor can see their own submissions. Approval unlocks instructions and announcements for that role in that city. Public event pages require no login.
 
-The organizer app can register a city through a direct IAM-authorized Lambda invocation. The registration uses the approved application's ID to make retries safe after a transfer. An address already claimed by another application remains protected. The HTTP API has no registration route.
+### Optional GitHub updates
+
+The web editor works without GitHub. After publishing an event, the owner or Master Admin can open **Organizer team → Advanced · GitHub publishing**. Choose a repository and branch, download the workflow and example event JSON, and follow the instructions in the panel. The organizer app verifies the GitHub Actions identity and invokes the web service directly. Updates can change only supported public content fields. The workflow cannot change publication status, visibility windows, committee access, participant records or private instructions. Transferring ownership or starting a new year revokes the connection. The legacy S3 publishing path has its own separate activation setting.
 
 ## Local development
 

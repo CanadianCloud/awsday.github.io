@@ -28,16 +28,16 @@ export async function handleInvocation(event, getService) {
   // Only an IAM-authorized direct Invoke can supply this exact envelope.
   // Function URL and API Gateway events always carry HTTP metadata. Never
   // extract an internal operation from the request body, headers or query.
-  if (event?.operation === 'registerApprovedCity') {
+  if (event?.operation === 'registerApprovedCity' || event?.operation === 'publishGitHub') {
     if (Object.keys(event).length !== 2 || !Object.hasOwn(event, 'operation') || !Object.hasOwn(event, 'params')) {
       return { error: { status: 400, code: 'invalid_input', message: 'Invalid registration event.' } };
     }
     try {
       const service = await getService();
-      return { data: await service.registerApprovedCity(event.params) };
+      return { data: await service[event.operation](event.params) };
     } catch (error) {
       if (error instanceof Problem) {
-        const code = error.status === 409 ? 'city_conflict' : 'invalid_input';
+        const code = error.status === 409 ? 'city_conflict' : error.status === 403 ? 'forbidden' : 'invalid_input';
         return { error: { status: error.status, code, message: error.message } };
       }
       console.error('AWS Day city registration failed', error?.name);

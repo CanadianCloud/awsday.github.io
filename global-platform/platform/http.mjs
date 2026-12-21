@@ -10,10 +10,11 @@ const legacyCities = new Set(['toronto', 'victoria', 'vancouver']);
 const cityArchives = new Set(['toronto', 'vancouver']);
 const archiveRoutes = new Set(['/about', '/speakers', '/speakers-2026']);
 const archivePath = /^\/past-events(?:\/|$)/;
+const photoPath = /^\/photos\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.jpg$/;
 const assetPath = /^\/assets(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
 const rootFiles = new Set([
   '/favicon.svg', '/favicon.ico', '/robots.txt', '/sitemap.xml',
-  '/styles.css', '/site.css', '/app.js', '/site.js', '/city.css', '/homepage.css', '/homepage.js',
+  '/styles.css', '/site.css', '/app.js', '/site.js', '/city.css', '/carousel.js', '/homepage.css', '/homepage.js',
 ]);
 const workspaceAsset = /^\/organize\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:css|js|mjs|svg|png)$/;
 const mimeTypes = {
@@ -149,7 +150,43 @@ function page(title, description, canonical, body) {
     '<body><a class="skip-link" href="#content">Skip to content</a>' + body + '</body></html>';
 }
 
-const cloud = '<svg class="brand-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a5 5 0 0 1-.8-9.9A7 7 0 0 1 20 8a5.5 5.5 0 0 1-1.5 11Z"/></svg>';
+const cloud = '<svg class="brand-cloud" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" aria-hidden="true"><path d="M14 36a9 9 0 0 1-1.3-17.9 12 12 0 0 1 23.6-3.2A10.6 10.6 0 0 1 35.5 36Z"/></svg>';
+
+// A neutral city illustration until a local event has its own photos.
+const skyline = `<svg class="skyline" viewBox="0 0 510 430" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="dawn" x2="0" y2="1">
+      <stop stop-color="#ff8c33"/><stop offset=".7" stop-color="#ffdda0"/>
+    </linearGradient>
+    <clipPath id="arch"><path d="M54 377V208a200 200 0 0 1 400 0v169q0 26-26 26H80q-26 0-26-26Z"/></clipPath>
+    <pattern id="windows" width="16" height="15" patternUnits="userSpaceOnUse">
+      <rect width="8" height="6" rx="1" fill="#fff0b8"/>
+    </pattern>
+    <path id="cumulus" d="M0 0a24 24 0 0 1 26-24 34 34 0 0 1 67-4 25 25 0 0 1 36 14A15 15 0 0 1 149 0Z"/>
+  </defs>
+  <g clip-path="url(#arch)">
+    <path fill="url(#dawn)" d="M54 7h400v396H54z"/>
+    <circle cx="283" cy="182" r="97" fill="#ffe2a2"/>
+    <circle cx="283" cy="182" r="84" fill="#fff6d2"/>
+    <path fill="#f39b59" d="m54 212 81-50 51 25 82 57 100-80 86 24v135H54z"/>
+    <path fill="#d67b4a" d="m54 192 87 59 66-26 83 18 70-46 94 28v102H54z"/>
+    <path fill="#40795d" d="M54 270h24v-52h27v-28h22v81h41v-48h53v-26h10v-10h23v90h17v-45h43v-28h32v32h29v-64h52v43h27v100H54z"/>
+    <path fill="#12543f" d="M54 258h36v-40h39v58h14V148l52-24v119h21v-24h25v73h32v-37h29v-92h14v-17h29v17h10v100h11v-42h38v31h13V111h37v215H54z"/>
+    <path fill="url(#windows)" d="M154 154h32v105h-32zM313 174h32v47h-32zM425 129h24v84h-24zM101 230h16v42h-16z"/>
+    <path fill="#092e23" d="M54 262h46v25h21v-44h51v54h37v-18h47v-13h32v27h43v-32h21v-13h30v49h72v43H54z"/>
+    <path fill="#69af99" d="M54 328h400v78H54z"/>
+    <path fill="#1c765f" d="M54 355q89-19 188 7t212-11v58H54z"/>
+    <path fill="none" stroke="#ffdc87" stroke-width="4" stroke-linecap="round" d="M209 342h65m-33 11h76m-37 14h21m-53 14h33"/>
+    <path fill="none" stroke="#bce0c5" stroke-width="3" stroke-linecap="round" d="M114 363h65m-30 17h55m119-29h48m-13 24h74"/>
+    <g fill="none" stroke="#ffa568" stroke-linejoin="round">
+      <path stroke-width="4" d="M40 289q41-3 79-67c53 97 207 97 280 0q24 48 74 59"/>
+      <path stroke-width="2" d="M78 279v27m73-46v46m32-25v25m32-14v14m32-12v12m32-14v14m32-23v23m32-36v36m32-58v58m61-41v41"/>
+      <path stroke-width="9" d="M119 209v139m280-139v139M42 306h427"/>
+    </g>
+  </g>
+  <g fill="#fff9ef"><use href="#cumulus" x="8" y="127"/><use href="#cumulus" transform="translate(340 113) scale(1.08)"/></g>
+  <path d="M228 107q10-2 14 5 5-9 13-10m14-29q9 1 13 8 7-8 15-7" fill="none" stroke="#073b29" stroke-linecap="round" stroke-width="4"/>
+</svg>`;
 
 function workspaceUrl(origin, slug, action) {
   const url = new URL('/organize/', origin);
@@ -173,7 +210,7 @@ function renderSchedule(entries, timezone) {
     '<ol class="schedule">' + rows + '</ol></section>';
 }
 
-function renderPeople(kind, entries) {
+function renderPeople(kind, entries, srcFor) {
   if (entries.length === 0) return '';
   const speaker = kind === 'Speakers';
   const cards = entries.map(person => {
@@ -182,7 +219,7 @@ function renderPeople(kind, entries) {
     const link = speaker ? null : secureUrl(person.url);
     const name = escapeHtml(person.name);
     return '<li>' +
-      (media ? '<img alt="" src="' + escapeHtml(media.href) + '" loading="lazy" referrerpolicy="no-referrer">' : '') +
+      (media ? '<img alt="" src="' + escapeHtml(srcFor(media)) + '" loading="lazy" referrerpolicy="no-referrer">' : '') +
       '<h3>' + (link ? '<a href="' + escapeHtml(link.href) + '" rel="noopener noreferrer">' + name + '</a>' : name) + '</h3>' +
       (subtitle ? '<p class="person-subtitle">' + escapeHtml(subtitle) + '</p>' : '') +
       (speaker && person.bio ? '<p class="person-bio">' + escapeHtml(person.bio) + '</p>' : '') + '</li>';
@@ -202,6 +239,42 @@ function renderVenue(event, city) {
       '" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>' : '') + '</div></section>';
 }
 
+function renderPhotos(photos, srcFor) {
+  const slides = photos.map(({ url, alt, caption }) => ({ media: secureUrl(url), alt, caption }))
+    .filter(slide => slide.media);
+  const count = slides.length;
+  if (!count) return '';
+  const controls = count > 1
+    ? '<div class="photo-controls" hidden>' +
+      '<button type="button" aria-controls="photo-strip" aria-label="Previous photo">←</button>' +
+      '<span role="status" aria-atomic="true">1 of ' + count + '</span>' +
+      '<button type="button" aria-controls="photo-strip" aria-label="Next photo">→</button></div>'
+    : '';
+  const strip = slides.map(({ media, alt, caption }, index) => {
+    return '<figure role="group" aria-label="Photo ' + (index + 1) + ' of ' + count + '">' +
+      '<img src="' + escapeHtml(srcFor(media)) + '" alt="' + escapeHtml(alt) + '" loading="lazy" referrerpolicy="no-referrer">' +
+      (caption ? '<figcaption>' + escapeHtml(caption) + '</figcaption>' : '') + '</figure>';
+  }).join('');
+  return '<section class="content section" id="photos" aria-labelledby="photo-title">' +
+    '<div class="photo-heading"><h2 id="photo-title">Event photos</h2>' + controls + '</div>' +
+    '<div id="photo-strip"' + (count > 1 ? ' tabindex="0" role="group" aria-label="Photo carousel"' : '') +
+    '>' + strip + '</div>' + (count > 1 ? '<script type="module" src="/carousel.js"></script>' : '') + '</section>';
+}
+
+function archiveLinks(city, archives, base, year) {
+  const links = archives.filter(archive => /^[1-9]\d{3}$/.test(archive.year))
+    .sort((a, b) => b.year - a.year)
+    .map(archive => '<a href="' + base + 'past-events/' + archive.year + '/"' +
+      (String(archive.year) === year ? ' aria-current="page"' : '') +
+      ' title="' + escapeHtml(archive.title) + '">' + archive.year + '</a>');
+  if (cityArchives.has(city.slug)) {
+    links.push('<a href="https://' + city.slug + '.awsday.ca/past-events/">' +
+      (links.length ? 'Earlier events' : 'Past events') + '</a>');
+  }
+  return links.length ? '<div class="archive-links" id="past-events">' +
+    (archives.length ? '<strong>Past events</strong>' : '') + links.join('') + '</div>' : '';
+}
+
 const applications = [
   ['volunteer', 'Volunteer', 'Help bring the day to life with the local organizing team.', 'Sign up to volunteer'],
   ['sponsor', 'Sponsor', 'Support the event and meet the people building in the cloud.', 'Express sponsor interest'],
@@ -217,43 +290,56 @@ function renderApplications(open, origin, slug) {
     cards + '</ul></section>' : '';
 }
 
-function renderCity({ city, event }, { publicDomain, origin, canonical }) {
+function renderCity({ city, event, archives = [] }, { publicDomain, origin, canonical, base, year }) {
+  const srcFor = media => media.host === city.slug + '.' + publicDomain && photoPath.test(media.pathname)
+    ? base + media.pathname.slice(1) : media.href;
   const title = event.title || 'AWS Community Day ' + city.name;
-  const tagline = event.summary || 'A day to learn, build, and connect with the local AWS community.';
-  const rsvp = rsvpFor(event.rsvpUrl);
+  const tagline = event.comingSoon
+    ? 'Our local organizers are planning the next Community Day. Check back here for dates, tickets and ways to get involved.'
+    : event.summary;
+  const rsvp = !year && rsvpFor(event.rsvpUrl);
   const date = [event.startDate, event.endDate === event.startDate ? '' : event.endDate].filter(Boolean)
     .map(value => formatEventDate(value, event.timezone)).join(' – ');
   const schedule = renderSchedule(event.schedule ?? [], event.timezone);
-  const speakers = renderPeople('Speakers', event.speakers ?? []);
+  const speakers = renderPeople('Speakers', event.speakers ?? [], srcFor);
   const venue = renderVenue(event, city);
-  const sponsors = renderPeople('Sponsors', event.sponsors ?? []);
-  const participation = renderApplications(event.applicationOpen ?? {}, origin, city.slug);
+  const sponsors = renderPeople('Sponsors', event.sponsors ?? [], srcFor);
+  const photos = renderPhotos(event.photos ?? [], srcFor);
+  const participation = year ? '' : renderApplications(event.applicationOpen ?? {}, origin, city.slug);
   const portal = escapeHtml(workspaceUrl(origin, city.slug));
   const rsvpButton = rsvp ? '<a class="button" rel="noopener noreferrer" href="' + escapeHtml(rsvp.url) + '">' +
     rsvp.label + ' <span aria-hidden="true">→</span></a>' : '';
   const nav = [[schedule, 'schedule', 'Schedule'], [speakers, 'speakers', 'Speakers'], [venue, 'venue', 'Venue'],
-    [sponsors, 'sponsors', 'Sponsors'], [participation, 'get-involved', 'Get involved']]
+    [sponsors, 'sponsors', 'Sponsors'], [photos, 'photos', 'Photos'], [participation, 'get-involved', 'Get involved']]
     .filter(([content]) => Boolean(content))
     .map(([, target, text]) => '<a href="#' + target + '">' + text + '</a>').join('');
   const cityArt = legacyCities.has(city.slug)
     ? '<img class="hero-art" src="/assets/city-' + city.slug + '.jpg" alt="" fetchpriority="high">'
-    : '<div class="hero-pattern" aria-hidden="true">' + cloud + '</div>';
-  const location = [event.venue || event.address, city.name].filter(Boolean).join(' · ');
+    : skyline;
+  const location = event.venue || event.address;
   const facts = [date, location].filter(Boolean).map(value => '<li>' + escapeHtml(value) + '</li>').join('');
+  const portalLink = year
+    ? '<a class="portal-link" href="' + base + '">Current event</a>'
+    : '<a class="portal-link" href="' + portal + '">Event portal</a>';
+  const status = year ? year + ' archive' : event.comingSoon ? 'Coming soon' : '';
+  const pageTitle = title + (status ? ' · ' + status : '');
   const body = '<header class="header"><div class="content nav-wrap"><a class="brand" href="' + escapeHtml(origin) + '/">' +
     cloud + '<span>AWS Community Day<strong>' + escapeHtml(city.name) + '</strong></span></a>' +
     (nav ? '<nav aria-label="Event navigation">' + nav + '</nav>' : '') +
-    '<a class="portal-link" href="' + portal + '">Event portal</a></div></header>' +
+    portalLink + '</div></header>' +
     '<main id="content"><section class="hero">' + cityArt + '<div class="content hero-copy">' +
-    '<p class="hero-city">' + escapeHtml([city.name, city.country].filter(Boolean).join(' · ')) + '</p>' +
-    '<h1>' + escapeHtml(title) + '</h1><p class="hero-summary">' + escapeHtml(tagline) + '</p>' +
+    '<p class="hero-city">' + (status ? '<span class="event-status">' + status + '</span>' : '') +
+    escapeHtml([city.name, city.country].filter(Boolean).join(' · ')) + '</p>' +
+    '<h1>' + escapeHtml(title) + '</h1>' +
+    (tagline ? '<p class="hero-summary">' + escapeHtml(tagline) + '</p>' : '') +
     (facts ? '<ul class="event-facts">' + facts + '</ul>' : '') + rsvpButton + '</div></section>' +
-    schedule + speakers + venue + sponsors + participation + '</main>' +
-    '<footer class="footer content"><p>Built by the community, for the community.</p><div>' +
-    (cityArchives.has(city.slug) ? '<a href="https://' + city.slug + '.awsday.ca/past-events/">Past events</a>' : '') +
+    schedule + speakers + venue + sponsors + photos + participation + '</main>' +
+    '<footer class="footer content">' + archiveLinks(city, archives, base, year) +
+    '<p>Built by the community, for the community.</p><div>' +
     '<a href="' + escapeHtml(origin) + '/">' + escapeHtml(publicDomain) +
-    '</a><a href="' + portal + '">Event portal</a></div></footer>';
-  return page(title, tagline, canonical, body);
+    '</a>' + (year ? '<a href="' + base + '">Current event</a>' : '<a href="' + portal + '">Event portal</a>') +
+    '</div></footer>';
+  return page(pageTitle, tagline || pageTitle, canonical, body);
 }
 
 function notFound(origin, headOnly, city = false) {
@@ -296,7 +382,7 @@ export function createHttpHandler({
 
     const isLocal = (preview && localHosts.has(hostname)) || hostname === stageHost;
     const origin = isLocal ? url.origin : canonicalOrigin;
-    const match = isLocal ? /^\/city\/([^/]+)\/?$/.exec(url.pathname) : null;
+    const match = isLocal ? /^\/city\/([^/]+)(\/.*)?$/.exec(url.pathname) : null;
     const slugCandidate = match?.[1] ??
       (hostname.endsWith('.' + publicDomain) ? hostname.slice(0, -publicDomain.length - 1) : '');
     const slug = slugFromHost(slugCandidate);
@@ -331,17 +417,29 @@ export function createHttpHandler({
       return (await staticFile('/index.html', headOnly, directory)) ?? notFound(origin, headOnly);
     }
     if (!slug) return notFound(origin, headOnly);
-    if (cityArchives.has(slug) && archivePath.test(url.pathname)) {
-      return redirect(changeHost(url, slug + '.awsday.ca'), 302);
+    const path = match ? match[2] || '/' : url.pathname;
+    const base = match ? '/city/' + slug + '/' : '/';
+    const photoId = photoPath.exec(path)?.[1];
+    if (photoId) {
+      const bytes = await service.getPhoto(slug, photoId);
+      if (!bytes) return notFound(origin, headOnly);
+      return new Response(headOnly ? null : bytes, {
+        headers: {
+          ...commonHeaders, 'content-type': mimeTypes.jpg, 'content-length': String(bytes.byteLength),
+          'cache-control': 'no-store',
+        },
+      });
     }
-
-    const published = await service.getPublicEvent(slug);
-    if (!published && legacyCities.has(slug)) {
-      const legacyPath = match ? new URL('/' + url.search, origin) : url;
-      return redirect(changeHost(legacyPath, slug + '.awsday.ca'), 302);
+    const year = /^\/past-events\/([1-9]\d{3})\/?$/.exec(path)?.[1];
+    const published = await service.getPublicEvent(slug, year);
+    if (legacyCities.has(slug) && (!published || (!year && cityArchives.has(slug) && archivePath.test(path)))) {
+      return redirect('https://' + slug + '.awsday.ca' + path + url.search, 302);
     }
-    if (!published || (url.pathname !== '/' && !match)) return notFound(origin, headOnly, !published);
-    const canonical = 'https://' + slug + '.' + publicDomain + '/';
-    return renderHtml(renderCity(published, { publicDomain, origin, canonical }), { headOnly });
+    if (published?.archives?.length && /^\/past-events\/?$/.test(path)) {
+      return redirect(base + '#past-events', 302);
+    }
+    if (!published || (!year && path !== '/')) return notFound(origin, headOnly, !year && !published);
+    const canonical = 'https://' + slug + '.' + publicDomain + '/' + (year ? 'past-events/' + year + '/' : '');
+    return renderHtml(renderCity(published, { publicDomain, origin, canonical, base, year }), { headOnly });
   };
 }
