@@ -5,6 +5,17 @@ import {
 import { speakerPanel, speakerTools } from './speakers.js'
 import { agreementPanel } from './agreements.js'
 import { operationsPanel } from './operations.js'
+import { libraryPanel, directoryPanel } from './library.js'
+import { cfpSettings, cfpPanel, speakerApplication, publicProposals } from './cfp.js'
+import { evaluationPanel } from './evaluations.js'
+import { attendeePanel } from './attendee.js'
+import { deskPanel, editProposal, bulkControl, publishingPanel, speakerAlert } from './desk.js'
+import { schedulePanel } from './schedule.js'
+import { passwordLogin, passwordSettings } from './password.js'
+import { federationPanel } from './federation.js'
+import { readView } from './api.js'
+import { meetupsPanel } from './meetups.js'
+import { demoPanel } from './demo.js'
 import { conversation } from './conversation.js'
 import { eventEditor, portalEditor, profileImage } from './event-editor.js'
 import { githubPanel } from './github.js'
@@ -16,7 +27,7 @@ const archiveYear = /^\d{4}$/.test(params.get('year')) ? params.get('year') : ''
 const cityPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const role = Object.hasOwn(roles, params.get('role')) ? params.get('role') : ''
 const reviewSlug = params.get('review') || ''
-const requestedPage = params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
+const requestedPage = params.has('directory') ? 'directory' : params.has('library') ? 'library' : params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
 const permissions = {
   website: ['Event website', 'Edit and publish the public page, schedule, speaker profiles, sponsor logos and photos.'],
   speaker: ['Speakers', 'Manage session submissions, reviews and speaker communications.'],
@@ -24,6 +35,15 @@ const permissions = {
   volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
   operations: ['Committee operations', 'Plan tasks, meetings and event-day duties. All committee members can see the plan and update their assigned tasks.'],
   communications: ['Communications', 'Post updates and email any approved participant group.'],
+}
+const exclusive = {
+  evaluator: ['Evaluator', 'Vote in assigned review plans without access to applications or committee records.'],
+  reader: ['Read-only committee', 'Read the committee plan without making changes or seeing participant records.'],
+  developer: ['Developer', 'Read public agenda data, export formats and embed instructions.'],
+}
+const roleLabels = { ...permissions, ...exclusive }
+function toolsFor(workspace) {
+  return { workspace, me: state.me, email: state.me?.email, api, action, notify, refresh }
 }
 function can(workspace, permission) {
   return workspace.organizer && (workspace.canManageTeam || (workspace.permissions ?? Object.keys(permissions)).includes(permission))
@@ -49,7 +69,7 @@ const state = {
   workspaceTab: 'event',
 }
 
-async function api(path, payload) {
+async function requestData(path, payload) {
   const options = payload === undefined
     ? { cache: 'no-store' }
     : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
@@ -59,6 +79,10 @@ async function api(path, payload) {
     throw new Error(typeof result?.error === 'string' ? result.error : 'The portal could not complete this request.')
   }
   return result.data
+}
+
+function api(path, payload) {
+  return payload === undefined ? readView(requestData, path) : requestData(path, payload)
 }
 
 function notify(message, error = false) {
@@ -179,6 +203,8 @@ function loginForm() {
     },
     field('Email address', 'email', { type: 'email', required: true, autocomplete: 'email', maxLength: 254 }),
     node('div', { className: 'row' }, button('Send sign-in code', { type: 'submit' }))),
+    passwordLogin(toolsFor()),
+    federationPanel(toolsFor()),
   )
 }
 
@@ -267,6 +293,10 @@ function requestList(requests = []) {
 }
 
 function globalView() {
+  if (requestedPage === 'directory') {
+    labelAndHeading('AWS Community Day', 'Speaker directory')
+    return directoryPanel(toolsFor())
+  }
   const requesting = requestedPage === 'request'
   const administering = requestedPage === 'admin'
   if (!state.me) {
@@ -276,10 +306,14 @@ function globalView() {
           : 'Work on your event, submit a session, or find information your organizers have shared.')
     return node('div', { className: 'login-layout' },
       loginForm(),
-      administering ? null : state.cities.length
+      administering ? null : node('div', { className: 'stack' },
+        panel('Speaking at a Community Day', link('Explore the speaker directory', '/organize/?directory=1'),
+          paragraph('Sign in to manage your talks and find open calls.', 'subtle')),
+        state.cities.length
         ? panel('Find your city', cityList(state.cities, false))
         : panel('Organizing a Community Day?', paragraph('Your city website and event tools are available once your city request is approved.', 'subtle'),
           requesting ? null : node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button secondary'))),
+      ),
     )
   }
   const master = state.me.masterAdmin
@@ -289,13 +323,18 @@ function globalView() {
   const navigation = node('aside', { className: 'panel nav-panel' },
     node('nav', { 'aria-label': 'Workspace options' },
       node('a', { href: '/organize/', 'aria-current': requestedPage === 'home' ? 'page' : null }, homeLabel),
+      node('a', { href: '/organize/?library=1', 'aria-current': requestedPage === 'library' ? 'page' : null }, 'My talks and profile'),
+      link('Speaker directory', '/organize/?directory=1'),
       state.me.admin ? node('a', { href: '/organize/?admin=1', 'aria-current': administering ? 'page' : null }, 'Review city requests') : null,
       master ? link('All subdomain applications', 'https://app.awsday.org/') : null,
       node('a', { href: '/organize/?request=1', 'aria-current': requesting ? 'page' : null }, 'Request a city site'),
     ),
   )
   const contents = node('div', { className: 'stack' })
-  if (requesting) {
+  if (requestedPage === 'library') {
+    labelAndHeading('Speaker dashboard', 'My talks and profile')
+    contents.append(libraryPanel(toolsFor()))
+  } else if (requesting) {
     contents.append(panel('Your city and community',
       paragraph('Once approved, your city gets a coming-soon page. Follow the email link to edit and publish the event here.', 'subtle'),
       requestForm()))
@@ -311,7 +350,8 @@ function globalView() {
     ))
     if (state.cities.length) contents.append(panel('Find a Community Day', cityList(state.cities, false)))
   }
-  if (!administering && state.me.requests?.length) {
+  if (requestedPage === 'home' && !state.me.admin) contents.append(passwordSettings(toolsFor()), federationPanel(toolsFor()))
+  if (!administering && requestedPage !== 'library' && state.me.requests?.length) {
     contents.append(panel('Your city requests', requestList(state.me.requests)))
   }
   return node('div', { className: 'layout' }, navigation, contents)
@@ -395,12 +435,7 @@ function participantApplication(selectedRole) {
   }),
   field('Your name', 'name', { required: true, maxLength: 160, autocomplete: 'name' }),
   selectedRole === 'sponsor' ? field('Organization', 'title', { required: true, maxLength: 180, autocomplete: 'organization' }) : null,
-  selectedRole === 'speaker'
-    ? node('div', { className: 'fields two' },
-      field('Session title', 'title', { required: true, maxLength: 180 }),
-      field('Track or topic', 'track', { maxLength: 80 }),
-    ) : null,
-  field(info.detail, 'details', { type: 'textarea', required: selectedRole === 'speaker', maxLength: 3500 }),
+  field(info.detail, 'details', { type: 'textarea', maxLength: 3500 }),
   paragraph('The organizers for this event will see your name, verified email address and application details. They may contact you about the event.', 'helper'),
   node('div', { className: 'row' }, button(info.apply, { type: 'submit' })))
 }
@@ -425,6 +460,8 @@ function workflow(record, workspace, manager) {
     }),
   }
   return [
+    record.role === 'speaker' && manager ? editProposal({ ...toolsFor(workspace), record }) : null,
+    record.role === 'speaker' ? cfpPanel({ ...toolsFor(workspace), record, manager }) : null,
     record.role === 'speaker' ? speakerPanel(options) : agreementPanel(options),
     conversation({ record, workspace, manager, api }),
   ]
@@ -433,7 +470,8 @@ function workflow(record, workspace, manager) {
 function participantPanel(selectedRole, workspace) {
   const info = roles[selectedRole]
   const applications = (workspace.applications || []).filter(application => application.role === selectedRole)
-  const eligible = applications.some(application => application.status === 'approved' && !application.withdrawnAt)
+  const eligible = applications.some(application => application.status === 'approved' && !application.withdrawnAt) ||
+    (selectedRole === 'speaker' && workspace.cfp.coSessions?.some(item => item.me?.acceptedAt && !item.withdrawnAt && item.status === 'approved'))
   const resources = workspace.event?.roleInfo?.[selectedRole]
   const announcements = (workspace.announcements || []).filter(announcement => announcement.role === selectedRole)
   const chat = externalUrl(resources?.chatUrl)
@@ -446,17 +484,20 @@ function participantPanel(selectedRole, workspace) {
     dateLabel(application.createdAt),
     application.track ? paragraph(application.track, 'subtle') : null,
     application.details ? paragraph(application.details, 'multiline') : null,
+    application.feedback ? paragraph('Committee feedback · ' + application.feedback, 'multiline') : null,
     workflow(application, workspace, false),
   ))
   const apply = open && (selectedRole === 'speaker' || !existing.length)
   return node('div', { className: 'stack' },
     node('div', { className: 'row' }, link('All event roles', portalUrl(slug)), link('View event site', viewCityUrl(slug))),
+    selectedRole === 'speaker' ? speakerAlert(workspace) : null,
     existing.length ? panel(selectedRole === 'speaker' ? 'Your sessions' : 'Your application', existing) : null,
     eligible ? panel(info.label + ' information',
       resources?.instructions ? paragraph(resources.instructions, 'multiline') : empty('Organizers will add details here as the event approaches.'),
       chat ? node('div', { className: 'row' }, link('Join the group chat', chat, 'button secondary')) : null,
     ) : null,
     eligible && announcements.length ? panel('Organizer updates', announcementList(announcements)) : null,
+    selectedRole === 'speaker' ? speakerApplication(toolsFor(workspace)) :
     apply ? panel(info.apply, participantApplication(selectedRole)) : !existing.length ? panel(info.plural, empty('Applications are closed.')) : null,
   )
 }
@@ -466,12 +507,13 @@ function reviewList(selected, records) {
   if (records.length < 2) return list
   const choices = [
     ['All applications', () => true],
-    ['Awaiting decision', r => ['submitted', 'shortlisted'].includes(r.status)],
+    ['Awaiting decision', r => !r.spam && ['submitted', 'shortlisted'].includes(r.status)],
     ['Latest message from applicant', r => r.conversation?.from === 'applicant'],
     ['Approved', r => r.status === 'approved'],
   ]
   if (selected === 'speaker') {
-    choices.push(['Awaiting confirmation', r => r.status === 'approved' && !r.confirmedAt && !r.withdrawnAt],
+    choices.push(['Waitlist', r => r.status === 'waitlisted'], ['Flagged', r => !!r.flag],
+      ['Awaiting confirmation', r => r.status === 'approved' && !r.confirmedAt && !r.withdrawnAt],
       ['Needs a time slot', r => r.status === 'approved' && !r.slot && !r.withdrawnAt],
       ['Confirmed', r => !!r.confirmedAt], ['Withdrawn', r => !!r.withdrawnAt])
   } else {
@@ -494,7 +536,7 @@ function reviewList(selected, records) {
     const test = choices[select.selectedIndex][1]
     let shown = 0
     records.forEach((record, index) => {
-      const match = test(record) && [record.email, record.name, record.title, record.profile?.name, record.assignment?.duty]
+      const match = test(record) && [record.email, record.name, record.title, record.profile?.name, record.assignment?.duty, record.track, ...(record.tags || [])]
         .some(value => value?.toLowerCase().includes(term))
       list.children[index].hidden = !match
       if (match) shown++
@@ -514,6 +556,8 @@ function applicationReview(record) {
   return node('article', { className: 'record stack' },
     node('div', { className: 'row spread' },
       node('h3', {}, record.title || record.name),
+      isSpeaker && !mine && !state.workspace.archived && !record.spam
+        ? checkbox('Select for bulk decision', 'select-' + record.id) : null,
       badge(record.status),
     ),
     node('div', { className: 'row start' },
@@ -532,7 +576,7 @@ function applicationReview(record) {
       id: record.id, version: record.version,
       status: value(data, 'status'),
       score: value(data, 'score') ? Number(value(data, 'score')) : null,
-      notes: value(data, 'notes'),
+      notes: value(data, 'notes'), feedback: value(data, 'feedback'),
       email: data.has('email'),
     }), async result => {
       await refresh()
@@ -543,10 +587,12 @@ function applicationReview(record) {
       }
     }),
     node('div', { className: 'fields two review-form' },
-      field('Status', 'status', { type: 'select', items: statusOptions, value: record.status, full: !isSpeaker }),
+      field('Status', 'status', { type: 'select', items: isSpeaker ? [...statusOptions, ['waitlisted', 'Waitlisted']] : statusOptions, value: record.status, full: !isSpeaker }),
       isSpeaker ? field('Committee score', 'score', { type: 'number', min: 0, max: 5, step: 'any', value: record.score ?? '', help: 'Use 0 to 5.' }) : null,
       field('Private review notes', 'notes', { type: 'textarea', value: record.notes, maxLength: 2500, full: true }),
     ),
+    isSpeaker ? field('Feedback to share on a new decision', 'feedback', { type: 'textarea', maxLength: 2500,
+      help: 'The speaker can read this in their portal. It also appears in a decision email.' }) : null,
     checkbox('Email the applicant if the status changes', 'email'),
     node('div', { className: 'row' },
       button('Save review', { type: 'submit', className: 'button secondary' }),
@@ -558,8 +604,18 @@ function applicationReview(record) {
 }
 
 function deliverySummary(delivery) {
-  const { sent = 0, failed = 0, pending = 0 } = delivery || {}
-  return sent + ' sent, ' + failed + ' failed' + (pending ? ', ' + pending + ' pending' : '') + '.'
+  const { sent = 0, failed = 0, pending = 0, sending = 0, unknown = 0 } = delivery || {}
+  return sent + ' sent, ' + failed + ' failed' + (pending ? ', ' + pending + ' pending' : '') +
+    (sending ? ', ' + sending + ' in progress' : '') + (unknown ? ', ' + unknown + ' unconfirmed' : '') + '.'
+}
+
+async function sendBatches(body) {
+  let result = await api('announcement', body)
+  while (result.delivery?.pending && !result.delivery.sending) {
+    notify('Sending emails. ' + deliverySummary(result.delivery))
+    result = await api('announcement', { slug, edition: state.workspace.edition, action: 'resume', role: result.role, id: result.id })
+  }
+  return result
 }
 
 function announcementList(items) {
@@ -568,6 +624,9 @@ function announcementList(items) {
       node('div', { className: 'row spread' }, node('h3', {}, item.subject), dateLabel(item.createdAt)),
       paragraph(item.body, 'multiline'),
       item.delivery ? paragraph('Email delivery: ' + deliverySummary(item.delivery), 'subtle') : null,
+      item.delivery?.pending && !item.delivery.sending && !state.workspace.archived ?
+        button('Resume email delivery', { className:'button secondary', onclick:()=>action(
+          () => sendBatches({ slug, edition:state.workspace.edition, action:'resume', role:item.role, id:item.id }), refresh) }) : null,
     )))
 }
 
@@ -577,7 +636,7 @@ function communicationPanel(workspace) {
   const audiences = Object.keys(roles).filter(role => can(workspace, role) || can(workspace, 'communications'))
   return panel('Message approved participants',
     paragraph('Updates appear in the selected role’s portal. You can also email the approved participants in that role.', 'subtle'),
-    form(data => action(() => api('announcement', {
+    form(data => action(() => sendBatches({
       slug, edition: workspace.edition,
       role: value(data, 'role'),
       subject: value(data, 'subject'),
@@ -639,11 +698,17 @@ function accessForm(member) {
   const selected = member ? member.permissions ?? Object.keys(permissions) : ['website']
   const options = node('fieldset', { className: 'stack compact' },
     node('legend', {}, 'Committee responsibilities'),
-    Object.entries(permissions).map(([key, [title, help]]) =>
+    Object.entries(roleLabels).map(([key, [title, help]]) =>
       node('div', { className: 'permission' }, checkbox(title, key, selected.includes(key)), paragraph(help, 'helper'))),
   )
+  options.addEventListener('change', event => {
+    const chosen = event.target
+    if (chosen.checked) for (const input of options.querySelectorAll('input')) {
+      if (input !== chosen && (exclusive[chosen.name] || exclusive[input.name])) input.checked = false
+    }
+  })
   const editor = form(data => {
-    const grants = Object.keys(permissions).filter(key => data.has(key))
+    const grants = Object.keys(roleLabels).filter(key => data.has(key))
     const email = member?.email || value(data, 'email').toLowerCase()
     if (!member && state.workspace.team.some(person => person.email === email)) {
       notify('This person already belongs to the team. Manage their existing access above.', true)
@@ -679,7 +744,7 @@ function teamPanel(workspace) {
       node('strong', {}, member.email),
       paragraph(member.role === 'owner' ? 'City Owner' : 'Co-organizer', 'subtle'),
       member.role === 'owner' ? paragraph('All responsibilities and team management', 'helper')
-        : paragraph((member.permissions ?? Object.keys(permissions)).map(key => permissions[key][0]).join(' · '), 'helper'),
+        : paragraph((member.permissions ?? Object.keys(permissions)).map(key => roleLabels[key][0]).join(' · '), 'helper'),
     ),
     canManage && member.role === 'organizer' ? accessForm(member) : null,
     canManage && member.role === 'organizer' ? node('div', { className: 'row' },
@@ -720,13 +785,21 @@ function teamPanel(workspace) {
 function organizerView(workspace) {
   const archive = workspace.archived
   const allowedRoles = Object.keys(roles).filter(key => can(workspace, key))
+  const limited = workspace.permissions?.find(key => exclusive[key])
+  const tools = toolsFor(workspace)
   const sections = [
     can(workspace, 'website') && ['event', archive ? 'Event archive' : 'Event website'],
     ...allowedRoles.map(role => [role, role === 'speaker' ? 'Speaker proposals' : roles[role].plural]),
     (allowedRoles.length || can(workspace, 'communications')) && ['updates', archive ? 'Past updates' : 'Updates and email'],
-    ['operations', 'Committee'],
+    (can(workspace, 'speaker') || limited === 'evaluator') && ['evaluations', 'Evaluations'],
+    can(workspace, 'speaker') && ['desk', 'Speaker tools'],
+    can(workspace, 'speaker') && !archive && ['schedule', 'Schedule builder'],
+    (can(workspace, 'speaker') || can(workspace, 'website')) && ['attendee', 'Attendee app'],
+    can(workspace, 'website') && ['meetups', 'Meetups'],
+    (!limited || limited === 'reader') && ['operations', 'Committee'],
+    (can(workspace, 'website') || limited === 'developer') && ['publish', 'Feeds and embeds'],
     !archive && workspace.canManageTeam && ['years', 'Event years'],
-    !archive && ['team', 'Organizer team'],
+    !limited && !archive && ['team', 'Organizer team'],
   ].filter(Boolean)
   if (!sections.some(([key]) => key === state.workspaceTab)) state.workspaceTab = sections[0][0]
   const navigation = node('aside', { className: 'panel nav-panel' },
@@ -777,9 +850,22 @@ function organizerView(workspace) {
         node('span', { className: 'badge' }, event?.published ? 'Published' : 'Draft'),
         node('a', { href: viewCityUrl(slug), target: '_blank', rel: 'noopener noreferrer' }, 'View city site ↗'),
       ),
+      !event && workspace.owner ? demoPanel(tools) : null,
       !event ? paragraph('Add the details you have now. Save a draft or publish the first version here. You can update the site as plans change.', 'subtle') : null,
       editor,
     )
+  } else if (selected === 'desk') {
+    page = deskPanel(tools)
+  } else if (selected === 'schedule') {
+    page = schedulePanel({ ...tools, saveFor })
+  } else if (selected === 'publish') {
+    page = publishingPanel(tools)
+  } else if (selected === 'evaluations') {
+    page = evaluationPanel(tools)
+  } else if (selected === 'meetups') {
+    page = meetupsPanel(tools)
+  } else if (selected === 'attendee') {
+    page = attendeePanel(tools)
   } else if (selected === 'operations') {
     page = operationsPanel({ workspace, email: state.me.email, save: (payload, message) =>
       action(() => api('operations', { slug, edition: workspace.edition, ...payload }), async () => {
@@ -791,7 +877,9 @@ function organizerView(workspace) {
   } else if (selected === 'team') {
     page = teamPanel(workspace)
   } else {
-    const records = (workspace.applications || []).filter(application => application.role === selected)
+    const all = (workspace.applications || []).filter(application => application.role === selected)
+    const records = all.filter(record => !record.spam)
+    const spam = all.filter(record => record.spam)
     const spec = roles[selected]
     page = panel(selected === 'speaker' ? 'Speaker proposals' : spec.plural,
       archive ? paragraph('Applications from ' + workspace.year + ' are read only.', 'subtle')
@@ -800,6 +888,10 @@ function organizerView(workspace) {
           notify(spec.label + ' settings saved.')
         })) : paragraph('A website editor must save event details before you can set up applications.', 'subtle'),
       archive ? null : paragraph(selected === 'speaker' ? 'Review proposals, invite speakers and reserve times. Confirmed talks with a time slot join the agenda automatically.' : 'Review applications and approve people to give them portal access.', 'subtle'),
+      selected === 'speaker' ? cfpSettings(tools) : null,
+      selected === 'speaker' && !archive && records.length ? bulkControl({ ...tools, records }) : null,
+      spam.length ? node('details', { className: 'editor-options' },
+        node('summary', {}, 'Possible spam · ' + spam.length), spam.map(applicationReview)) : null,
       selected === 'speaker' ? speakerTools({ workspace, records, saveFor, archived: archive, email: state.me.email }) : null,
       records.length ? reviewList(selected, records) : empty('There are no submissions yet.'),
     )
@@ -828,6 +920,7 @@ function cityView() {
     return node('div', { className: 'login-layout' },
       loginForm(),
       panel('AWS Community Day ' + city.name,
+        role === 'speaker' ? publicProposals({ slug, api }) : null,
         paragraph(selected ? 'Use this portal to connect with the event organizers and see your application.' : 'Access the volunteer, sponsor and speaker portals after signing in.', 'subtle'),
         link('View event site', viewCityUrl(slug)),
       ),

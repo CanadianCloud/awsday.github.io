@@ -110,6 +110,7 @@ function scheduleForm({ record, workspace, save }) {
     helper('Reserve a slot before or after confirmation. A confirmed session appears automatically when the agenda is visible.'),
     form(data => save({
       action: 'scheduleSpeaker', date: value(data, 'date'), room: value(data, 'room'),
+      streamUrl: value(data, 'streamUrl'), recordingUrl: value(data, 'recordingUrl'), color: value(data, 'color'),
       start: value(data, 'start'), end: value(data, 'end'),
     }, 'Time slot saved. The speaker can see it in their portal.'),
     pair(
@@ -119,6 +120,9 @@ function scheduleForm({ record, workspace, save }) {
       field('Room', 'room', { value: slot?.room, required: true, maxLength: 80 }),
       field('Start time', 'start', { type: 'time', value: slot?.start, required: true }),
       field('End time', 'end', { type: 'time', value: slot?.end, required: true }),
+      field('Live stream', 'streamUrl', { type: 'url', maxLength: 700, value: slot?.streamUrl }),
+      field('Recording', 'recordingUrl', { type: 'url', maxLength: 700, value: slot?.recordingUrl }),
+      field('Session color', 'color', { type: 'color', value: slot?.color || '#104633' }),
     ),
     helper(event?.timezone ? 'Times use ' + event.timezone + '.' : 'Set the event date and time zone in Event website before booking a slot.'),
     row(submit('Save time slot'), clear)),

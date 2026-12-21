@@ -1,4 +1,4 @@
-import { button, field, form, labeledValue, link, node, panel, paragraph, portalUrl, roles, value, viewCityUrl } from './dom.js'
+import { button, checkbox, field, form, labeledValue, link, node, panel, paragraph, portalUrl, roles, value, viewCityUrl } from './dom.js'
 
 export function archiveUrl(slug, year) {
   return viewCityUrl(slug) + 'past-events/' + encodeURIComponent(year) + '/'
@@ -29,7 +29,7 @@ function newYear(workspace, start) {
       const submit = setup.querySelector('[type="submit"]')
       submit.disabled = true
       try {
-        await start({ year: from, nextYear: to })
+        await start({ year: from, nextYear: to, copySetup: data.has('copySetup') })
       } finally {
         submit.disabled = false
       }
@@ -39,6 +39,8 @@ function newYear(workspace, start) {
   node('div', { className: 'fields two' },
     field('Year to archive', 'year', { type: 'number', required: true, min: 2000, max: 2098, value: current, readOnly: Boolean(year) }),
     field('New event year', 'nextYear', { type: 'number', required: true, min: Number(current) + 1, max: 2099, value: nextYear })),
+  checkbox('Copy event setup into a private draft for the new year', 'copySetup'),
+  paragraph('Reuse the description, venue, time zone, room names, manual time slots, section switches and submission questions. Review them before publishing. Dates, private records, participant details and late links stay in the previous edition.', 'helper'),
   node('div', { className: 'row' }, button('Review year change', { type: 'submit', className: 'button secondary' })))
   const archiveInput = setup.elements.namedItem('year')
   const nextInput = setup.elements.namedItem('nextYear')

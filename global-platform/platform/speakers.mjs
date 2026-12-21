@@ -1,16 +1,17 @@
 import { Problem, localClock, text, validateEvent } from './event.mjs';
 import { must } from './editions.mjs';
+import { hash } from './auth.mjs';
 
 // Retain private materials for the applicant, but never reuse an earlier public
 // confirmation or time reservation when the committee reverses a decision.
 export function speakerDecision(row) {
   if (row.role !== 'speaker' || row.status === 'approved') return row;
-  const { slot, confirmedAt, withdrawnAt, ...rest } = row;
+  const { slot, confirmedAt, ...rest } = row;
   return rest;
 }
 
 export function speakerView(row, manager, user) {
-  const { ratings = [], ...visible } = row;
+  const { ratings = [], tags, flag, spam, comments, ...visible } = row;
   if (user?.email === row.email) return visible;
   if (!manager) {
     const { profile, materials, confirmedAt, slot, withdrawnAt, ...basic } = visible;
@@ -21,7 +22,7 @@ export function speakerView(row, manager, user) {
   const mine = ratings.find(rating => rating.email === user?.email);
   const total = ratings.reduce((sum, item) => sum + item.rating, 0);
   return {
-    ...visible, ratingCount: ratings.length,
+    ...visible, tags, flag, spam, comments, ratingCount: ratings.length,
     averageRating: ratings.length ? total / ratings.length : null,
     ...(mine ? { myRating: { rating: mine.rating, comment: mine.comment } } : {}),
   };
@@ -50,7 +51,9 @@ export function speakerPublic(row) {
   const result = { speaker: { name, title, bio, photoUrl } };
   if (row.slot) {
     const { date, start, end, room } = row.slot;
-    result.session = { date, start, end, title: row.title, speaker: name, track: publicTrack(row.track, room) };
+    const { streamUrl, recordingUrl, color } = row.slot;
+    result.session = { date, start, end, title: row.title, speaker: name, track: publicTrack(row.track, room),
+      room, streamUrl, recordingUrl, color, id: 'talk-' + hash(row.id).slice(0, 24) };
   }
   return result;
 }
@@ -107,7 +110,7 @@ export function validateSpeakerSlots(rows, event) {
   const instant = localClock(event.timezone);
   const agenda = (event.schedule ?? []).map(session => ({
     ...session, date: session.date || event.startDate,
-    room: normalized(session.track), speaker: normalized(session.speaker),
+    room: normalized(session.room || session.track), speaker: normalized(session.speaker),
   }));
   for (const row of assigned) {
     const { date, start, end } = row.slot;
@@ -116,15 +119,17 @@ export function validateSpeakerSlots(rows, event) {
     must(start < end && instant(date + 'T' + start, 'session start') < instant(date + 'T' + end, 'session end'),
       400, 'The session must end after it starts.');
     const room = normalized(row.slot.room);
-    const names = [normalized(row.name), normalized(row.profile?.name)].filter(Boolean);
+    const others = (row.coSpeakers || []).filter(member => member.acceptedAt);
+    const names = [normalized(row.name), normalized(row.profile?.name), ...others.map(co => normalized(co.name))].filter(Boolean);
+    const emails = [row.email, ...others.map(co => co.email)];
     for (const other of agenda) {
       if (!overlapping(other, row.slot)) continue;
       // Managed talks use verified identity. A manual entry only has a name.
-      const sameSpeaker = other.email ? other.email === row.email : names.includes(other.speaker);
+      const sameSpeaker = other.emails ? other.emails.some(address => emails.includes(address)) : names.includes(other.speaker);
       must(!sameSpeaker, 409, 'This speaker already has a session at that time.');
       must(other.room !== room, 409, 'This room is already booked at that time.');
     }
-    agenda.push({ date, start, end, room, email: row.email });
+    agenda.push({ date, start, end, room, emails });
   }
 }
 
@@ -156,11 +161,15 @@ export async function speakerUpdate({ user, row, body, manager, event, now }) {
       must(committee, 403, 'Only other speaker organizers can change a time slot.');
       must(!row.withdrawnAt, 409, 'This speaker withdrew. Wait for them to confirm again.');
       const slot = {
+        streamUrl: materialLink(body.streamUrl ?? row.slot?.streamUrl, 'live stream'),
+        recordingUrl: materialLink(body.recordingUrl ?? row.slot?.recordingUrl, 'recording'),
+        color: text(body.color ?? row.slot?.color, 'color', 7),
         room: singleLine(body.room, 'room', 80),
         date: text(body.date, 'session date', 10, true),
         start: text(body.start, 'start time', 5, true),
         end: text(body.end, 'end time', 5, true),
       };
+      must(!slot.color || /^#[0-9a-f]{6}$/i.test(slot.color), 400, 'Choose a session color.');
       const next = { ...row, slot };
       // prepareProgram checks the complete edition under its revision guard.
       validateSpeakerSlots([next], event);

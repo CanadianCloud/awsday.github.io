@@ -111,13 +111,17 @@ export async function createSesMailer(fromEmail) {
   const { SESv2Client, SendEmailCommand } = await import('@aws-sdk/client-sesv2');
   const client = new SESv2Client({ maxAttempts: 2 });
   return {
-    async send({ to, subject, body }) {
+    async send({ to, subject, body, calendar, csv }) {
       await client.send(new SendEmailCommand({
         FromEmailAddress: fromEmail,
         Destination: { ToAddresses: [to] },
         Content: { Simple: {
           Subject: { Data: subject, Charset: 'UTF-8' },
           Body: { Text: { Data: body, Charset: 'UTF-8' } },
+          ...(calendar ? { Attachments: [{ RawContent: Buffer.from(calendar), FileName: 'aws-day.ics',
+            ContentType: 'text/calendar; charset=UTF-8; method=PUBLISH', ContentTransferEncoding: 'BASE64' }] } : {}),
+          ...(csv ? { Attachments: [{ RawContent: Buffer.from(csv.data), FileName: csv.name,
+            ContentType: 'text/csv; charset=UTF-8', ContentTransferEncoding: 'BASE64' }] } : {}),
         } },
       }), { abortSignal: AbortSignal.timeout(2800) });
     },

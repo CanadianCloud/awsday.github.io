@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Problem, applicationRole, citySlug, publicEvent, roles, validateEvent } from './event.mjs';
 import { prepareProgram } from './program.mjs';
+import { templateEvent, templateForm } from './demo.mjs';
 
 export const permissions = ['website', ...roles, 'communications', 'operations'];
+export const restrictedRoles = ['evaluator', 'reader', 'developer'];
 export const cityKey = slug => `CITY#${slug}`;
 export const editionOf = city => city.edition ?? 'initial';
 // Keep all pre-release records in place. An edition never reuses an earlier partition.
@@ -23,6 +25,10 @@ export function must(value, status, message) {
 }
 
 export function validatePermissions(values) {
+  if (Array.isArray(values) && values.some(item => restrictedRoles.includes(item))) {
+    must(values.length === 1, 400, 'Assign a restricted role on its own.');
+    return values;
+  }
   must(Array.isArray(values) && values.length && values.every(item => permissions.includes(item)),
     400, 'Choose at least one committee responsibility.');
   return [...new Set(values)];
@@ -86,9 +92,21 @@ export function createEditions({ store, getOrganizer, now, legacyCities }) {
     frozen.rsvpUrl = '';
     frozen.applicationOpen = Object.fromEntries(roles.map(role => [role, false]));
     const { title, published } = saved.event;
+    const setup = [];
+    if (body.copySetup === true) {
+      const previous = await store.get(eventKey(city), 'CFP_SETTINGS');
+      const event = templateEvent(active, saved.event);
+      Object.assign(event, { title: title.replaceAll(year, nextYear), summary: saved.event.summary,
+        venue: saved.event.venue, address: saved.event.address, mapUrl: saved.event.mapUrl });
+      must(Buffer.byteLength(JSON.stringify(event)) < 115_000, 413, 'Reduce the program size before copying this event.');
+      setup.push(
+        { pk: eventKey(city), sk: 'CFP_SETTINGS', version: previous?.version ?? null, check: true },
+        { pk: eventKey(active), sk: 'EVENT', version: null, item: { version: randomUUID(), year: nextYear, event } },
+        { pk: eventKey(active), sk: 'CFP_SETTINGS', version: null, item: { ...templateForm(previous), version: randomUUID() } });
+    }
     await store.write(
       { pk: 'CITIES', sk: slug, version: city.version, item: active },
-      checkVersion(saved), guard,
+      checkVersion(saved), guard, ...setup,
       { pk, sk: 'ARCHIVE#' + year, version: null, item: { year, title, published, edition: editionOf(city) } },
       ...(published ? [{ pk, sk: 'PUBLIC_ARCHIVE#' + year, version: null, item: { ...directoryEntry(city), event: frozen } }] : []),
       { pk, sk: 'GITHUB' },
@@ -123,6 +141,7 @@ export function createEditions({ store, getOrganizer, now, legacyCities }) {
     const input = roleOnly ? structuredClone(previous) : body.event;
     must(input && typeof input === 'object' && !Array.isArray(input), 400, 'Enter event details.');
     const draft = { ...input, sections: { ...input.sections }, applicationOpen: { ...input.applicationOpen }, roleInfo: { ...input.roleInfo } };
+    if (input.rooms === undefined) draft.rooms = previous?.rooms;
     for (const role of roles) {
       if (roleOnly && role === scope) {
         draft.applicationOpen[role] = body.open === true;
@@ -135,6 +154,11 @@ export function createEditions({ store, getOrganizer, now, legacyCities }) {
       }
     }
     const event = validateEvent(draft);
+    const ids = new Set();
+    for (const session of event.schedule) {
+      if (!session.id?.startsWith('item-') || ids.has(session.id)) session.id = 'item-' + randomUUID();
+      ids.add(session.id);
+    }
     if (city.edition && event.startDate) {
       must(event.startDate.startsWith(city.edition + '-'), 400, 'The start date must match this event year.');
     }

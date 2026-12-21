@@ -114,7 +114,7 @@ export function viewCityUrl(slug) {
 }
 
 export function badge(status) {
-  const allowed = new Set(['approved', 'submitted', 'declined', 'pending', 'shortlisted'])
+  const allowed = new Set(['approved', 'submitted', 'declined', 'pending', 'shortlisted', 'waitlisted'])
   const safeStatus = allowed.has(status) ? status : 'submitted'
   return node('span', { className: 'badge ' + safeStatus }, safeStatus[0].toUpperCase() + safeStatus.slice(1))
 }

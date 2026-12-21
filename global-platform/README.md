@@ -4,6 +4,8 @@ AWS Day gives local AWS community organizers a public `city.awsday.org` event si
 
 ## Organizer workflow
 
+See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluation plans, email, scheduling, attendee feedback and exports.
+
 1. [Request a city address](https://awsday.org/organize/?request=1). Sign in with an email code and provide the user group link and leadership evidence. Both organizer sites direct new requests to this one registry. Pending and approved city addresses are protected.
 2. A platform administrator [reviews the request](https://awsday.org/organize/?admin=1). Approval creates the city and a public coming-soon page together. The owner receives an email with the website address and a link to the editor. Reviewers can retry a failed welcome from the reviewed list. Toronto, Victoria and Vancouver retain their existing Canadian sites until first publication.
 3. Set up the event using the web editor. Add the date, time zone, venue and map, Luma or Meetup RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
@@ -38,7 +40,7 @@ The first edition retains the original storage keys. Subsequent editions have se
 
 A verified Master Admin can see the city request queue and every approved workspace. Reviewers can decide requests. Their city access comes from their own memberships.
 
-Each city has one City Owner. Only the owner or Master Admin can manage the team and transfer ownership. In **Organizer team**, assign any combination of six responsibilities.
+Each city has one City Owner. Only the owner or Master Admin can manage the team and transfer ownership. In **Organizer team**, assign any combination of six responsibilities or choose a single restricted role.
 
 | Responsibility | Access |
 | --- | --- |
@@ -48,6 +50,8 @@ Each city has one City Owner. Only the owner or Master Admin can manage the team
 | Volunteers | Review signups, assign shifts, issue agreements and contact volunteers |
 | Communications | Send updates to any approved group without viewing individual applications |
 | Committee operations | Assign duties and manage tasks, meetings and the event-day plan |
+
+The restricted roles are **Evaluator** for assigned ballots, **Read-only committee** for the committee plan and **Developer** for public feeds and embed instructions. Each excludes other responsibilities and access to participant management.
 
 Speakers access alone allows a member to schedule accepted talks. The website editor controls when the entire agenda is visible. Explicit permission lists carry forward unchanged. Unrestricted co-organizers have all six responsibilities. To transfer ownership, choose an existing co-organizer and confirm. The former owner becomes an unrestricted co-organizer. Application history stays with the original applicant.
 
@@ -68,7 +72,7 @@ npm run dev
 
 Open `http://127.0.0.1:3000/`. The preview uses an in-memory store and prints the email sign-in codes to its console. Its default platform administrator is `organizer@example.com`. Set `PLATFORM_ADMIN_EMAILS` to override reviewer addresses and `PLATFORM_MASTER_ADMIN_EMAIL` to test the single Master Admin account. An example published city is available under `/city/<slug>` after you request, approve and publish an event locally.
 
-For the optional browser workflow, set `AWS_DAY_PLAYWRIGHT_MODULE` to an installed Playwright package entry point. Set `AWS_DAY_CHROME` to an existing Chrome executable if you are using a system browser. The automated tests use a captured mailbox and synthetic email addresses.
+For browser workflows, set `AWS_DAY_PLAYWRIGHT_MODULE` to an installed Playwright package entry point. Set `AWS_DAY_CHROME` to an existing Chrome executable if you are using a system browser. Set `AWS_DAY_JSQR_MODULE` to the jsQR module entry point for independent QR decoding. The automated tests use a captured mailbox, simulated identity providers and synthetic email addresses.
 
 ## Production
 

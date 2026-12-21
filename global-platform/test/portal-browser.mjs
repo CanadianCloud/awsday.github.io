@@ -285,6 +285,8 @@ test('browser workflow from city request to participant access and published spe
   await organizer.getByText(/Time slot saved/).waitFor();
   await speaker.reload();
   await speaker.getByLabel('Public biography').fill('Community organizer in Halifax.');
+  await speaker.locator('input[type=file]').setInputFiles(samplePng);
+  await speaker.locator('.photo-preview').waitFor();
   await speaker.getByLabel('Slides link').fill('https://example.org/private-deck');
   await speaker.getByLabel(/I will present this session/).check();
   await speaker.getByRole('button', { name: 'Confirm session', exact: true }).click();
@@ -296,6 +298,28 @@ test('browser workflow from city request to participant access and published spe
 
   await speaker.getByRole('heading', { name: 'Alex Speaker' }).waitFor();
   assert.doesNotMatch(await speaker.content(), /private-deck|Private reviewer/);
+  await organizer.reload();
+  await organizer.getByRole('button', { name: 'Schedule builder' }).click();
+  await organizer.getByRole('button', { name: /Getting started with cloud engineering.*Confirmed/ }).click();
+  await organizer.getByLabel('End', { exact: true }).fill('08:50');
+  await organizer.getByText(/choose a room and an end time/i).waitFor();
+  await organizer.getByLabel('End', { exact: true }).fill('09:40');
+  await organizer.getByText(/no conflicts in the visible schedule/i).waitFor();
+  await organizer.getByRole('button', { name: 'Save placement' }).click();
+  await organizer.getByText(/Time slot saved/).waitFor();
+  await speaker.reload();
+  await speaker.locator('#schedule').getByText(/09:40/).first().waitFor();
+  await organizer.getByRole('button', { name: 'Speaker tools' }).click();
+  await organizer.getByRole('button', { name: 'Preview banner' }).click();
+  await organizer.locator('canvas.banner-preview:visible').waitFor();
+  for (const [name, file] of [['Download PNG', 'session.png'], ['All banners ZIP', 'halifax-banners.zip'],
+    ['All photos ZIP', 'halifax-headshots.zip']]) {
+    const [download] = await Promise.all([
+      organizer.waitForEvent('download'), organizer.getByRole('button', { name }).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), file);
+    assert.equal(await download.failure(), null);
+  }
   const master = await makePage(browser);
   await master.goto(origin + '/organize/');
   await signIn(master, masterEmail);

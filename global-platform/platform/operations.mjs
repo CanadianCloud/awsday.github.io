@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from './auth.mjs';
 import { citySlug, emailAddress, localClock, text } from './event.mjs';
-import { checkEdition, checkVersion, cityKey, eventKey, must, ownerOf, permissionsOf } from './editions.mjs';
+import { checkEdition, checkVersion, cityKey, eventKey, must, ownerOf, permissionsOf, restrictedRoles } from './editions.mjs';
 
 const prefix = 'OPERATION#';
 const statuses = {
@@ -58,6 +58,7 @@ export function createOperations({ store, getOrganizer, now }) {
     const pk = eventKey(city);
     const { action } = body;
     const manage = permissionsOf(member).includes('operations');
+    must(!permissionsOf(member).some(key => restrictedRoles.includes(key)), 403, 'Committee editing access is required.');
     must(['create', 'update', 'delete', 'status'].includes(action), 400, 'Choose a valid committee action.');
     must(manage || action === 'status', 403, 'Only committee operations managers can change the plan.');
     const create = action === 'create';

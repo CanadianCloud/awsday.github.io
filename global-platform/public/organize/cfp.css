@@ -1,0 +1,10 @@
+.cfp-form {
+  border-top: .32rem solid var(--cfp-accent, var(--green));
+  padding-block-start: .8rem;
+}
+.cfp-form .helper[role="status"] { margin-inline-start: auto; }
+.cfp-form fieldset legend { font-weight: 850; }
+.cfp-form .field-check { cursor: pointer; }
+.cfp-form .field-check input { flex: 0 0 auto; }
+.cfp-form [disabled] { opacity: .74; cursor: default; }
+.cfp-form p:empty { display: none; }

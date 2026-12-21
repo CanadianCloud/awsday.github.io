@@ -76,7 +76,10 @@ const lists = {
       ['Track or room', 'track', { maxLength: 80 }],
       ['Start time', 'start', { type: 'time', required: true }],
       ['End time', 'end', { type: 'time' }],
-      ['Speaker names', 'speaker', { maxLength: 160, full: true }],
+      ['Speaker names', 'speaker', { maxLength: 4000, full: true }],
+      ['Live stream', 'streamUrl', { type: 'url', maxLength: 700 }],
+      ['Recording', 'recordingUrl', { type: 'url', maxLength: 700 }],
+      ['Session color', 'color', { type: 'color' }],
     ],
   },
   speakers: {
@@ -209,7 +212,7 @@ function editList(key, items, settings, media) {
   function updateOrder() {
     const count = rows.children.length
     status.textContent = count + ' ' + config.item + (count === 1 ? '' : 's')
-    addButton.disabled = count >= (key === 'photos' ? 40 : key === 'sponsors' ? 80 : 100)
+    addButton.disabled = count >= (key === 'photos' ? 40 : key === 'sponsors' ? 80 : 1000)
     for (const [i, row] of Array.from(rows.children).entries()) {
       row.querySelector('.row-index').textContent = String(i + 1).padStart(2, '0')
       row.querySelector('.earlier').disabled = i === 0
@@ -222,7 +225,8 @@ function editList(key, items, settings, media) {
     const row = node('div', { className: 'edit-row stack' })
     row.dataset.row = String(index)
     const fields = config.fields.map(([label, property, options]) =>
-      field(label, key + '.' + index + '.' + property, { ...options, value: item[property] ?? '' }))
+      field(label, key + '.' + index + '.' + property, { ...options, value: item[property] || (options.type === 'color' ? '#104633' : '') }))
+    if (key === 'schedule') fields.push(node('input', { type: 'hidden', name: key + '.' + index + '.id', value: item.id || '' }))
     function move(direction) {
       const neighbor = direction === 'earlier' ? row.previousElementSibling : row.nextElementSibling
       if (!neighbor) return
@@ -335,7 +339,8 @@ export function eventEditor(city, event, save, allowedRoles, upload) {
     eventUpdate.roleInfo = Object.fromEntries(allowedRoles.map(role => [role, readPortal(data, role)]))
     for (const [key, config] of Object.entries(lists)) {
       const indices = new Set([...data.keys()].filter(name => name.startsWith(key + '.')).map(name => name.split('.')[1]))
-      eventUpdate[key] = [...indices].map(index => Object.fromEntries(config.fields.map(([, property]) =>
+      const fields = key === 'schedule' ? [...config.fields, ['', 'id']] : config.fields
+      eventUpdate[key] = [...indices].map(index => Object.fromEntries(fields.map(([, property]) =>
         [property, value(data, key + '.' + index + '.' + property)])))
     }
     if (settings.published && !eventUpdate.published &&

@@ -203,7 +203,10 @@ function renderSchedule(entries, timezone) {
     const details = [session.track, session.speaker].filter(Boolean).join(' · ');
     return '<li><p class="schedule-time">' + escapeHtml([date, time].filter(Boolean).join(' · ')) +
       '</p><div><h3>' + escapeHtml(session.title) + '</h3>' +
-      (details ? '<p>' + escapeHtml(details) + '</p>' : '') + '</div></li>';
+      (details ? '<p>' + escapeHtml(details) + '</p>' : '') +
+      (session.fields || []).map(({ label, value }) => '<p><strong>' + escapeHtml(label) + '</strong> ' + escapeHtml(value) + '</p>').join('') +
+      [[session.streamUrl, 'Watch live'], [session.recordingUrl, 'Watch recording']].filter(([url]) => secureUrl(url))
+        .map(([url, label]) => '<a rel="noopener noreferrer" href="' + escapeHtml(url) + '">' + label + '</a>').join(' · ') + '</div></li>';
   }).join('');
   return '<section id="schedule" class="content section"><h2>Schedule</h2>' +
     (timezone ? '<p class="section-context">Times shown in ' + escapeHtml(timezone) + '.</p>' : '') +
@@ -290,7 +293,17 @@ function renderApplications(open, origin, slug) {
     cards + '</ul></section>' : '';
 }
 
-function renderCity({ city, event, archives = [] }, { publicDomain, origin, canonical, base, year }) {
+function renderMeetups(items) {
+  if (!items.length) return '';
+  const cards = items.map(item => '<li><h3>' + escapeHtml(item.title) + '</h3><p>' +
+    escapeHtml([item.past && 'Past meetup', item.start.replace('T', ' '), '–', item.end.replace('T', ' '), item.timezone].filter(Boolean).join(' ')) +
+    '</p><p>' + escapeHtml(item.venue) + '</p><p>' + escapeHtml(item.notes) + '</p>' +
+    item.sessions.map(t => '<p>' + escapeHtml(t.title + ' · ' + t.speaker) + '</p>').join('') +
+    (secureUrl(item.url) ? '<a href="' + escapeHtml(item.url) + '" rel="noopener noreferrer">Meetup details</a>' : '') + '</li>');
+  return '<section class="section content" id="meetups"><h2>Community meetups</h2><ul class="applications">' + cards.join('') + '</ul></section>';
+}
+
+function renderCity({ city, event, archives = [], meetups = [] }, { publicDomain, origin, canonical, base, year }) {
   const srcFor = media => media.host === city.slug + '.' + publicDomain && photoPath.test(media.pathname)
     ? base + media.pathname.slice(1) : media.href;
   const title = event.title || 'AWS Community Day ' + city.name;
@@ -333,7 +346,8 @@ function renderCity({ city, event, archives = [] }, { publicDomain, origin, cano
     '<h1>' + escapeHtml(title) + '</h1>' +
     (tagline ? '<p class="hero-summary">' + escapeHtml(tagline) + '</p>' : '') +
     (facts ? '<ul class="event-facts">' + facts + '</ul>' : '') + rsvpButton + '</div></section>' +
-    schedule + speakers + venue + sponsors + photos + participation + '</main>' +
+    (schedule && !year ? '<div class="content"><a class="button" href="' + base + 'attend/">Open attendee schedule</a></div>' : '') +
+    schedule + speakers + venue + sponsors + photos + participation + renderMeetups(meetups) + '</main>' +
     '<footer class="footer content">' + archiveLinks(city, archives, base, year) +
     '<p>Built by the community, for the community.</p><div>' +
     '<a href="' + escapeHtml(origin) + '/">' + escapeHtml(publicDomain) +
@@ -390,6 +404,9 @@ export function createHttpHandler({
     if (!isApex && !slug) return notFound(origin, headOnly);
 
     if (isApex && url.pathname.startsWith('/api/')) return service.handle(request, context);
+    if (slug && /^\/attend(?:\/|$)/.test(match ? match[2] || '/' : url.pathname)) {
+      return service.attendeeRoute(request, { slug, clientIp: context.clientIp });
+    }
     if (request.method !== 'GET' && !headOnly) {
       return new Response('Method not allowed', {
         status: 405,
@@ -440,6 +457,7 @@ export function createHttpHandler({
     }
     if (!published || (!year && path !== '/')) return notFound(origin, headOnly, !year && !published);
     const canonical = 'https://' + slug + '.' + publicDomain + '/' + (year ? 'past-events/' + year + '/' : '');
-    return renderHtml(renderCity(published, { publicDomain, origin, canonical, base, year }), { headOnly });
+    const meetups = !year && published.event.published && service.meetups ? await service.meetups(slug) : [];
+    return renderHtml(renderCity({ ...published, meetups }, { publicDomain, origin, canonical, base, year }), { headOnly });
   };
 }

@@ -1,0 +1,11 @@
+.speaker-library { overflow-wrap: anywhere; }
+.speaker-library [aria-pressed="true"] { background: var(--green); color: var(--white); }
+.speaker-library .library-results {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  align-items: start;
+}
+.speaker-library .library-avatar { width: 4.75rem; height: 4.75rem; border-radius: 50%; object-fit: cover; }
+.speaker-library .editor-options { min-width: 0; }
+.speaker-library .editor-options summary { cursor: pointer; }

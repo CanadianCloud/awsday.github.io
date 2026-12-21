@@ -1,0 +1,13 @@
+.speaker-alert { padding: 1rem; background: var(--cream); border-left: .3rem solid var(--orange); border-radius: .6rem; }
+.desk-list { margin: 0; padding: 0; list-style: none; line-height: 1.9; }
+.room-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); align-items: start; gap: .65rem; }
+.room-lane { padding: .85rem; background: var(--green-soft); border: 1px solid var(--border); border-radius: 1rem; }
+.board-card { padding: .65rem .8rem; color: var(--dark); background: white; border: 1px solid var(--border); border-left: 5px solid var(--green); border-radius: .55rem; text-align:left; overflow-wrap:anywhere; cursor:grab; }
+.board-card:active { cursor:grabbing }
+.board-times { display:grid; grid-template-columns: repeat(auto-fit, minmax(3.7rem,1fr)); gap:.25rem }
+.board-time { background:var(--white); color:var(--green); padding:.45rem .25rem; border:1px dashed var(--border); border-radius:.4rem; font-size:.9rem; }
+.board-time:hover, .board-card:hover { border-color:var(--orange-dark); }
+.badge.waitlisted { background:#ffedce; color:#854400 }
+.banner-preview { display:block; max-width:100%; height:auto; border-radius:.6rem; }
+.nav-panel { max-height:calc(100vh - 2rem); overflow:auto; }
+@media(max-width: 900px) { .nav-panel { max-height:none; } }

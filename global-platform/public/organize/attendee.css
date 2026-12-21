@@ -1,0 +1,78 @@
+/* This stylesheet is shared by the public app and the organizer's test view. */
+.attend-page { margin: 0; color: #13372b; background: #fff9ef; font: 1rem/1.5 system-ui, sans-serif; }
+.attend-page #agenda > p, .attend-page #agenda > h1, .attend-page #agenda > a { margin: 1rem; }
+.att-shell, .att-shell * { box-sizing: border-box; min-width: 0; }
+.att-shell { color: #13372b; background: #fff9ef; overflow-wrap: anywhere; line-height: 1.5; }
+.att-shell header { background: var(--att-theme); color: var(--att-contrast); padding: 2rem max(5%, calc((100% - 68rem) / 2)); }
+.att-shell header .att-row { justify-content: space-between; }
+.att-shell header strong { font-size: .8rem; letter-spacing: .12em; }
+.att-shell header h1 { margin: .65rem 0 .3rem; color: inherit; font-size: clamp(1.8rem, 5vw, 3.5rem); line-height: 1.1; letter-spacing: -.045em; }
+.att-shell h2, .att-shell h3, .att-shell p { margin: 0; }
+.att-shell h2 { font-size: 1.25rem; }
+.att-shell h3 { font-size: 1.12rem; }
+.att-shell a { color: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
+.att-shell :focus-visible { outline: .2rem solid #b45c00; outline-offset: .15rem; }
+.att-body { display: grid; gap: 1.1rem; max-width: 68rem; margin: auto; padding: 1.5rem 0; width: 90%; }
+.att-embed .att-body { padding: 1rem 0; }
+.att-embed header { padding-block: 1rem; }
+.att-embed header h1 { font-size: 1.6rem; }
+.att-row { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; }
+.att-row > * { max-width: 100%; }
+.att-shell .att-row button, .att-row select, .att-row input[type=search] {
+  background: #fff; color: #10382b; border: 1px solid #b5c4ba; border-radius: .65rem;
+  min-height: 2.7rem; font: inherit; padding: .45rem .8rem;
+}
+.att-shell .att-row button { cursor: pointer; font-weight: 650; }
+.att-shell .att-row button:hover { background: #e5f0df; }
+.att-shell .att-row button[aria-pressed=true] { background: var(--att-theme); color: var(--att-contrast); border-color: var(--att-theme); }
+.att-row input[type=search] { flex: 1 0 min(12rem, 100%); }
+.att-row input[type=checkbox] { width: 1.2rem; height: 1.2rem; vertical-align: middle; }
+.att-actions { margin-left: auto; }
+.att-row:empty, .att-status:empty { display: none; }
+.att-overview, .att-shell .att-filters, .att-shell .att-actions, .att-shell .att-card .att-row { font-size: .92rem; }
+.att-content, .att-content section { display: grid; align-items: start; gap: .9rem; }
+.att-content section + section { margin-top: 1rem; }
+.att-content.att-rooms, .att-content.att-people { grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); }
+.att-content.att-rooms section { margin: 0; }
+.att-card {
+  display: grid; gap: .5rem; padding: 1.15rem; background: #fff; border: 1px solid #dae3d9;
+  border-left: .35rem solid var(--att-session, var(--att-theme)); border-radius: .8rem;
+}
+.att-card img { border-radius: 100%; width: 4rem; height: 4rem; object-fit: cover; }
+.att-time { font-variant-numeric: tabular-nums; }
+.att-card .att-pin { margin-left: auto; }
+.att-live { padding: .1rem .6rem; color: #6c3600; background: #ffdfae; border-radius: 2rem; font-weight: bold; }
+.att-feedback { border-top: 1px solid #dae3d9; padding-top: .5rem; display: grid; gap: .7rem; }
+.att-feedback > summary { cursor: pointer; font-weight: 700; }
+.att-feedback[open] p { font-size: .9rem; margin-block: .6rem; }
+.att-codes { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+.att-code { min-width: 0; padding: .8rem; break-inside: avoid; text-align: center; border: 1px solid #aab8b0; border-radius: .85rem; background: white; }
+.att-code canvas { width: min(12rem, 100%); height: auto; image-rendering: pixelated; }
+.att-code h3, .att-code p, .att-results { overflow-wrap: anywhere; }
+.att-sim { border: 1px solid #bbcbbf; }
+.att-sim:empty { display: none; }
+.att-sim .att-body { width: 94%; }
+.att-icon input[type=color] { padding: .2rem; }
+@media (max-width: 600px) {
+  .att-shell .att-row { gap: .55rem; }
+  .att-shell nav button { flex-grow: 1; }
+  .att-card { padding: .8rem; }
+  .att-shell .att-actions { margin-left: 0; }
+  .att-shell .att-actions button, .att-shell .att-filters select { flex-grow: 1; }
+}
+@media print {
+  .attend-page { background: white; color: #111; font-size: 10pt; }
+  .att-shell header { background: white; color: #111; padding: 0; }
+  .att-shell .att-body { padding: 0; width: 100%; }
+  .att-shell header a, .att-shell button, .att-shell .att-row button, .att-shell .att-row label, .att-shell nav,
+  .att-shell .att-feedback, .att-shell .att-filters, .att-shell .att-status, .att-shell .att-body > .att-row:last-child { display: none; }
+  .att-card { display: block; break-inside: avoid; border: none; border-bottom: 1px solid #ccc; border-radius: 0; padding: .6rem 0; }
+  .att-content, .att-content section { display: block; }
+  .att-content h2 { break-after: avoid; }
+  body.att-print-codes > :not(.att-print-page) { display: none !important; }
+  body.att-print-codes .att-print-page { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .att-code a { display: none; }
+}
+@media screen {
+  .att-print-page { display: none; }
+}

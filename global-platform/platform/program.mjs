@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Problem, validateEvent } from './event.mjs';
 import { speakerPublic, validateSpeakerSlots } from './speakers.mjs';
 import { sponsorPublic } from './agreements.mjs';
+import { publicAnswers } from './cfp-fields.mjs';
 
 // The editable event only contains manual entries. Regenerate the combined
 // public snapshot on both publishing paths, without copying a submission,
@@ -19,7 +20,17 @@ export function buildProgram(event, rows) {
       if (speaker && (!speakers.has(row.email) || row.confirmedAt > speakers.get(row.email).confirmedAt)) {
         speakers.set(row.email, { speaker, confirmedAt: row.confirmedAt });
       }
-      if (session) schedule.push(session);
+      if (speaker) {
+        const coSpeakers = (row.coSpeakers || []).filter(person => person.acceptedAt);
+        for (const { email, name, title, bio, acceptedAt } of coSpeakers) {
+          if (!speakers.has(email)) speakers.set(email, { speaker: { name, title, bio }, confirmedAt: acceptedAt });
+        }
+        if (session) {
+          session.speaker = [speaker.name, ...coSpeakers.map(person => person.name)].join(', ');
+          session.fields = publicAnswers(row);
+          schedule.push(session);
+        }
+      }
     }
     if (row.role === 'sponsor') {
       const sponsor = sponsorPublic(row);
@@ -29,12 +40,16 @@ export function buildProgram(event, rows) {
   const auto = { speakers: [...speakers.values()].map(entry => entry.speaker), sponsors, schedule };
   const merged = { ...event };
   for (const key of ['speakers', 'sponsors', 'schedule']) merged[key] = [...(event[key] || []), ...auto[key]];
+  merged.schedule = merged.schedule.map(slot => {
+    const room = event.rooms?.find(item => item.name === (slot.room || slot.track));
+    return room ? { ...slot, room: room.name, streamUrl: slot.streamUrl || room.streamUrl, recordingUrl: slot.recordingUrl || room.recordingUrl } : slot;
+  });
   if (schedule.length) {
     const time = slot => (slot.date || event.startDate || '') + 'T' + slot.start;
     merged.schedule.sort((a, b) => time(a).localeCompare(time(b)));
   }
   // Reuse the event schema as a strict allow-list, including URLs and limits.
-  const { roleInfo, ...safe } = validateEvent(merged);
+  const { roleInfo, rooms, ...safe } = validateEvent(merged);
   if (Buffer.byteLength(JSON.stringify(safe)) > 340_000) {
     throw new Problem(413, 'Reduce the size of the published program before adding more listings.');
   }

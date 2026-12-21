@@ -172,7 +172,12 @@ export function validateEvent(input) {
     address: text(event.address, 'venue address', 250),
     mapUrl: link(event.mapUrl, 'Map link'),
     rsvpUrl: link(event.rsvpUrl, 'RSVP link', ['lu.ma', 'luma.com', 'meetup.com']),
-    schedule: list(event.schedule, 'Schedule', 100, (session) => {
+    rooms: list(event.rooms, 'Rooms', 60, room => ({
+      name: text(room.name, 'room name', 80, true),
+      streamUrl: link(room.streamUrl, 'Room live stream'),
+      recordingUrl: link(room.recordingUrl, 'Room recording'),
+    })),
+    schedule: list(event.schedule, 'Schedule', 1000, (session) => {
       const start = time(session.start, 'session start', true);
       const end = time(session.end, 'session end');
       const sessionDate = date(session.date, 'session date');
@@ -186,10 +191,18 @@ export function validateEvent(input) {
         end,
         title: text(session.title, 'session title', 180, true),
         track: text(session.track, 'session track', 80),
-        speaker: text(session.speaker, 'speaker name', 160),
+        speaker: text(session.speaker, 'speaker names', 4000),
+        ...(typeof session.id === 'string' && /^[a-z0-9_-]{1,95}$/i.test(session.id) ? { id: session.id } : {}),
+        ...(session.room ? { room: text(session.room, 'room', 80) } : {}),
+        ...(session.streamUrl ? { streamUrl: link(session.streamUrl, 'Live stream') } : {}),
+        ...(session.recordingUrl ? { recordingUrl: link(session.recordingUrl, 'Recording') } : {}),
+        ...(typeof session.color === 'string' && /^#[a-f0-9]{6}$/i.test(session.color) ? { color: session.color } : {}),
+        ...(session.fields?.length ? { fields: list(session.fields, 'Public questions', 10, answer => ({
+          label: text(answer.label, 'label', 100, true), value: text(answer.value, 'answer', 500, true),
+        })) } : {}),
       };
     }),
-    speakers: list(event.speakers, 'Speakers', 100, (speaker) => ({
+    speakers: list(event.speakers, 'Speakers', 1000, (speaker) => ({
       name: text(speaker.name, 'speaker name', 160, true),
       title: text(speaker.title, 'speaker title', 180),
       bio: text(speaker.bio, 'speaker bio', 1000),

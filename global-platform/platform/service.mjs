@@ -1,14 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { createAuth, hash } from './auth.mjs';
+import { createFederation } from './federation.mjs';
 import { Problem, applicationRole, citySlug, emailAddress, newCitySlug, publicEvent, roles, text } from './event.mjs';
 import { TransactionInProgress, WriteConflict, createDynamoStore, createSesMailer } from './storage.mjs';
 
 import { checkEdition, checkVersion, cityKey, createEditions, directoryEntry, editionOf, eventKey, must, ownerOf,
-  permissionsOf, validatePermissions, yearOf } from './editions.mjs';
+  permissionsOf, restrictedRoles, validatePermissions, yearOf } from './editions.mjs';
 import { createGitHubPublishing } from './github.mjs';
 import { createPhotos } from './photos.mjs';
 import { createOperations } from './operations.mjs';
 import { createParticipants, showApplication } from './participants.mjs';
+import { createCfp } from './cfp.mjs';
+import { createAttendees } from './attendee.mjs';
+import { createEvaluations } from './evaluations.mjs';
+import { createDesk, isSuspect, conflicted, historyWrite } from './desk.mjs';
+import { createLibrary } from './library.mjs';
+import { createExports } from './exports.mjs';
+import { createMeetups } from './meetups.mjs';
+import { createDemo } from './demo.mjs';
 
 export { createMemoryStore } from './storage.mjs';
 
@@ -16,7 +25,7 @@ const CITY_INDEX = 'CITIES';
 const PUBLISHED_INDEX = 'PUBLISHED';
 const PUBLIC_EVENT = 'PUBLIC_EVENT';
 const LEGACY_CITIES = new Set(['toronto', 'victoria', 'vancouver']);
-const STATUSES = new Set(['submitted', 'shortlisted', 'approved', 'declined']);
+const STATUSES = new Set(['submitted', 'shortlisted', 'approved', 'declined', 'waitlisted']);
 const apiHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 const userKey = (email) => `USER#${hash(email)}`;
 const teamKey = (email) => `TEAM#${hash(email)}`;
@@ -26,6 +35,26 @@ function json(value, status = 200, cookies) {
   const headers = new Headers(apiHeaders);
   if (cookies) headers.set('set-cookie', cookies);
   return Response.json(value, { status, headers });
+}
+
+// Lambda's proxy encodes the whole response in base64. Only split large views.
+// Every page is rebuilt under current permissions. A stale client must not
+// combine two versions of a review queue or continue after losing access.
+function viewResponse(url, data) {
+  const serialized = JSON.stringify(data);
+  const offset = Number(url.searchParams.get('offset'));
+  const expected = url.searchParams.get('snapshot');
+  const size = 1_000_000;
+  if (expected === null && offset === 0 && Buffer.byteLength(serialized) < 4_100_000) {
+    return new Response('{"data":' + serialized + '}', {
+      headers: { ...apiHeaders, 'content-type': 'application/json' },
+    });
+  }
+  const snapshot = hash(serialized);
+  must(Number.isSafeInteger(offset) && offset >= 0 && offset % size === 0 && offset < serialized.length &&
+    (offset === 0 && expected === null || expected === snapshot), 409, 'This view changed during loading. Refresh to try again.');
+  return json({ data: { snapshot, fragment: serialized.slice(offset, offset + size),
+    next: offset + size < serialized.length ? offset + size : null } });
 }
 
 async function readJson(request, limit = 120_000) {
@@ -42,7 +71,10 @@ async function readJson(request, limit = 120_000) {
   }
 }
 
-function showNotice({ pk, sk, version, delivery, ...notice }, organizer) {
+function showNotice({ pk, sk, version, delivery, lastBatch, reservedUntil, ...notice }, organizer) {
+  if (delivery?.sending && reservedUntil < Date.now()) {
+    delivery = { ...delivery, unknown: (delivery.unknown || 0) + delivery.sending, sending: 0 };
+  }
   return organizer ? { ...notice, delivery } : notice;
 }
 
@@ -63,7 +95,7 @@ function groupPage(value) {
   throw new Problem(400, 'Enter a valid HTTPS URL for your user group.');
 }
 
-export function createService({ store, mailer, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail, now = () => new Date() }) {
+export function createService({ store, mailer, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail, federationConfig, now = () => new Date() }) {
   const reviewer = reviewEmail ? emailAddress(reviewEmail) : '';
   const auth = createAuth({ store, mailer, admins: reviewer ? [...admins, reviewer] : admins, masterAdminEmail, loginSecret, secureCookies });
   if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]+$/i.test(publicDomain)) {
@@ -81,7 +113,17 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     createEditions({ store, getOrganizer, now, legacyCities: LEGACY_CITIES });
   const github = createGitHubPublishing({ store, getCity, getWorkspace, saveEvent });
   const operations = createOperations({ store, getOrganizer, now });
-  const participants = createParticipants({ store, getCity, teamMember, getTeam, readEdition, auth, now, portalUrl, mailer, publicDomain });
+  const common = { store, getCity, getOrganizer, getTeam, teamMember, getPublicEvent, readEdition, auth, now, portalUrl, mailer, publicDomain };
+  const federation = createFederation({ ...common, config: federationConfig });
+  const { sendMail, desk, deskView, decisionMail } = createDesk({ ...common, review });
+  const exports = createExports({ ...common, sendMail });
+  const meetups = createMeetups(common);
+  const demo = createDemo(common);
+  const participants = createParticipants({ ...common, sendMail, exports });
+  const cfp = createCfp({ ...common, participants, apply, sendMail, isSuspect });
+  const evaluations = createEvaluations(common);
+  const attendees = createAttendees(common);
+  const library = createLibrary({ ...common, getMe });
   const photos = createPhotos({ store, getPublicEvent, getOrganizer, publicDomain, auth, participants });
 
   async function getCity(slug) {
@@ -354,6 +396,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     const member = await teamMember(city, user);
     const organizer = Boolean(member);
     const permissions = permissionsOf(member);
+    const limited = permissions.some(key => restrictedRoles.includes(key));
     const canManageTeam = member?.role === 'owner' || user.masterAdmin === true;
     const edition = await readEdition(city, year, canManageTeam);
     const pk = eventKey(city, edition);
@@ -362,10 +405,10 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       store.get(pk, 'EVENT'),
       store.list(pk, organizer ? 'APPLICATION#' : `APPLICATION#${hash(user.email)}#`),
       store.list(pk, 'NOTICE#'),
-      organizer ? getTeam(city) : [],
+      organizer && !limited ? getTeam(city) : [],
       canManageTeam ? archiveList(slug) : [],
       canManageTeam && !archived ? github.settings(city, edition) : null,
-      organizer ? operations.list(pk) : undefined,
+      organizer && (!limited || permissions.includes('reader')) ? operations.list(pk) : undefined,
       store.list(pk, organizer ? 'THREAD#' : 'THREAD#' + hash(user.email) + '#'),
     ]);
     const conversations = new Map(threads.map(({ sk, from, at, count }) => [sk.slice('THREAD#'.length), { from, at, count }]));
@@ -375,6 +418,17 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     const approved = new Set(mine.filter(a => a.status === 'approved' && !a.withdrawnAt).map(a => a.role));
     const manages = role => permissions.includes(role);
     const canMessage = role => manages(role) || permissions.includes('communications');
+    const ctx = { city, pk, user, member, archived, edition, applicationRows, event };
+    const [submission, assessment, attendee, management, talks, exportSettings, series] = await Promise.all([
+      cfp.workspace({ ...ctx, applicationRows: manages('speaker') ? applicationRows : mine }),
+      manages('speaker') || manages('evaluator') ? evaluations.workspace(ctx) : undefined,
+      manages('speaker') || manages('website') ? attendees.workspace(ctx) : undefined,
+      manages('speaker') || mine.some(row => row.role === 'speaker') ? deskView(ctx) : undefined,
+      archived ? [] : library.talks(user),
+      manages('speaker') ? exports.workspace(ctx) : undefined,
+      manages('website') ? meetups.workspace(ctx) : undefined,
+    ]);
+    if (submission.coSessions?.some(item => item.me?.acceptedAt && !item.withdrawnAt && item.status === 'approved')) approved.add('speaker');
     let visibleEvent = null;
     if (event) {
       visibleEvent = manages('website') || archived ? { ...event } :
@@ -382,7 +436,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       visibleEvent.roleInfo = Object.fromEntries(roles
         .filter(role => manages(role) || approved.has(role))
         .map(role => [role, event.roleInfo[role]]));
-      if (organizer && !manages('website')) {
+      if (organizer && !limited && !manages('website')) {
         visibleEvent.timezone = event.timezone;
         if (manages('speaker') || manages('volunteer') || manages('operations')) {
           visibleEvent.startDate = event.startDate;
@@ -398,11 +452,13 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     return {
       city: directoryEntry(city), event: visibleEvent, organizer,
       edition, year: year ?? (organizer ? savedEvent?.year || yearOf(city, event) : yearOf(city, visibleEvent)), archived, archives,
-      revision: organizer ? savedEvent?.version ?? null : undefined,
+      revision: organizer && !limited ? savedEvent?.version ?? null : undefined,
+      cfp: { ...submission, talks, alert: management?.alert }, evaluations: assessment, attendee,
+      desk: manages('speaker') ? management : undefined, exports: exportSettings, meetups: series,
       permissions, github: canManageTeam && !archived ? connection : undefined,
       owner: member?.role === 'owner', masterAdmin: user.masterAdmin, canManageTeam,
       ownershipVersion: canManageTeam ? city.version : undefined, team, operations: plan,
-      applications: applicationRows.filter(row => manages(row.role) || row.email === user.email)
+      applications: applicationRows.filter(row => (manages(row.role) && !conflicted(row, user.email)) || row.email === user.email)
         .map(row => ({ ...showApplication(row, manages(row.role), user), conversation: conversations.get(row.id) }))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       announcements: noticeRows.filter(row => canMessage(row.role) || approved.has(row.role))
@@ -428,15 +484,24 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     const existing = await store.get(pk, sk);
     if (existing) throw new Problem(409, 'You have already submitted this application.');
     const published = await store.get(cityKey(slug), PUBLIC_EVENT);
-    must(published?.event.published && publicEvent(published.event, now()).applicationOpen[role], 409, 'Applications for this role are closed.');
+    const open = published?.event.published && publicEvent(published.event, now()).applicationOpen[role];
+    must(open || (role === 'speaker' && published?.event.published), 409, 'Applications for this role are closed.');
     await auth.takeLimit('application', `${slug}/${user.email}`, 20, 86_400);
-    const row = { id, role, email: user.email, name, details, title, track, status: 'submitted', createdAt: currentTime(), version: randomUUID() };
+    const base = { id, role, email: user.email, name, details, title, track, status: 'submitted', createdAt: currentTime(), version: randomUUID() };
+    const { row, writes = [] } = role === 'speaker'
+      ? await cfp.prepare({ user, body, city, pk, row: base, open }) : { row: base };
+    if (role === 'speaker' && isSuspect(row)) row.spam = true;
     await store.write(
       { pk, sk, version: null, item: row },
       { pk: userKey(user.email), sk: `CITY#${slug}`, item: directoryEntry(city) },
       { pk: cityKey(slug), sk: PUBLIC_EVENT, version: published.version, check: true },
-      checkVersion(city),
+      checkVersion(city), ...writes,
+      ...(role === 'speaker' ? [historyWrite(pk, null, row, user, row.createdAt)] : []),
     );
+    if (role === 'speaker') {
+      try { await Promise.all([cfp.submitted({ row, city }), exports.changed({ city, row })]); }
+      catch (error) { console.error('Submission saved but notification failed', error?.name); }
+    }
     return showApplication(row, false, user);
   }
 
@@ -445,8 +510,11 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     const ctx = await participants.access(user, body);
     const { city, pk, row: current } = ctx;
     must(ctx.manager, 403, 'Another organizer with the relevant responsibility must review this application.');
+    must(!body.speakerOnly || current.role === 'speaker', 403, 'Choose a speaker application.');
     if (body.version !== undefined) must(body.version === current.version, 409, 'The application changed. Refresh before reviewing.');
-    must(STATUSES.has(body.status), 400, 'Choose a valid application status.');
+    must(STATUSES.has(body.status) && (current.role === 'speaker' || body.status !== 'waitlisted'), 400, 'Choose a valid application status.');
+    must(!current.spam || body.status === 'declined', 409, 'Release this submission from the spam folder first.');
+    must(!current.withdrawnAt || body.status !== 'approved' || current.status === 'approved', 409, 'This submission was withdrawn.');
     const score = body.score === undefined ? current.score ?? null : body.score;
     must(score === null || (Number.isFinite(score) && score >= 0 && score <= 5), 400, 'Use a score between 0 and 5.');
     const notes = body.notes === undefined ? current.notes : text(body.notes, 'review notes', 2500);
@@ -454,12 +522,19 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       (current.status === 'approved' || body.status === 'approved');
     const saved = publish && await store.get(pk, 'EVENT');
     const change = { ...current, score, notes, status: body.status };
+    if (current.role === 'speaker' && current.status !== body.status) {
+      change.feedback = text(body.feedback, 'speaker feedback', 2500);
+    }
     if (current.role === 'sponsor' && body.status !== 'approved' && current.sponsorship) {
       change.sponsorship = { ...current.sponsorship, listed: false };
     }
     const row = await participants.commit({ ...ctx, publish: !!saved, saved }, change);
     const result = showApplication(row, true, user);
     if (body.email === true && current.status !== row.status) {
+      if (row.role === 'speaker') {
+        result.emailSent = await decisionMail(city, row);
+        return result;
+      }
       try {
         await mailer.send({
           to: row.email,
@@ -474,48 +549,67 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     return result;
   }
 
+  // Reserve the next batch before SES is called. A timed-out request never
+  // resends that batch; the sender can resume any unreserved deliveries.
   async function announce(user, body) {
     const slug = citySlug(body.slug);
     const { city, guards, member } = await getOrganizer(slug, user);
     checkEdition(city, body);
     const role = applicationRole(body.role);
-    const subject = text(body.subject, 'announcement subject', 150, true).replace(/[\r\n]/gu, ' ');
-    const content = text(body.body, 'announcement message', 5000, true);
-    const sendEmail = body.email === true;
     const allowed = permissionsOf(member);
     must(allowed.includes(role) || allowed.includes('communications'), 403, 'You cannot message this group.');
     const pk = eventKey(city);
-    const id = hash(JSON.stringify([role, subject, content, sendEmail]));
-    const sk = `NOTICE#${id}`;
+    const resume = body.action === 'resume';
+    const subject = resume ? '' : text(body.subject, 'announcement subject', 150, true).replace(/[\r\n]/gu, ' ');
+    const content = resume ? '' : text(body.body, 'announcement message', 5000, true);
+    const sendEmail = resume || body.email === true;
+    const id = resume ? body.id : hash(JSON.stringify([role, subject, content, sendEmail]));
+    must(typeof id === 'string' && /^[a-f0-9]{64}$/.test(id), 400, 'Select an announcement.');
+    const sk = 'NOTICE#' + id;
     const existing = await store.get(pk, sk);
-    if (existing) return showNotice(existing, true);
-
-    let recipients = [];
-    if (sendEmail) {
-      const rows = await store.list(pk, 'APPLICATION#');
-      recipients = [...new Set(rows.filter((row) => row.role === role && row.status === 'approved' && !row.withdrawnAt).map(({ email }) => email))];
-      must(recipients.length <= 75, 409, 'This blast has more than 75 approved recipients. Post the announcement to the portal without email.');
-      await auth.takeLimit('announcements', `${slug}/${user.email}`, 15);
+    if (existing && !resume) return showNotice(existing, true);
+    if (resume) {
+      must(existing?.role === role, 404, 'Announcement unavailable.');
+      if (!existing.delivery?.pending) return showNotice(existing, true);
+      must(existing.lastBatch && (!existing.delivery.sending || existing.reservedUntil < Date.now()), 409, 'A batch is still being sent. Refresh before resuming.');
     }
-
-    const row = { id, role, subject, body: content, createdAt: currentTime(), version: randomUUID(),
-      delivery: { sent: 0, failed: 0, pending: recipients.length } };
-    await store.write({ pk, sk, version: null, item: row }, ...guards);
-    if (recipients.length) {
-      for (let index = 0; index < recipients.length; index += 10) {
-        const results = await Promise.allSettled(recipients.slice(index, index + 10).map(async (to) => mailer.send({
-          to,
-          subject: `AWS Day ${city.name}: ${subject}`,
-          body: `${content}\n\nEvent portal: ${portalUrl(slug, role)}`,
-        })));
-        const sent = results.filter((result) => result.status === 'fulfilled').length;
+    const row = existing ? structuredClone(existing) : { id, role, subject, body:content, createdAt:currentTime(), delivery:{ sent:0, failed:0, pending:0 } };
+    if (row.delivery.sending) {
+      row.delivery.unknown = (row.delivery.unknown || 0) + row.delivery.sending;
+      delete row.delivery.sending;
+    }
+    let addresses = [];
+    if (sendEmail) {
+      if (!resume) await auth.takeLimit('announcements', slug + '/' + user.email, 15);
+      const records = await store.list(pk, 'APPLICATION#');
+      const active = records.filter(r => r.role === role && r.status === 'approved' && !r.withdrawnAt && !r.spam);
+      const contacts = active.flatMap(r => [r.email, ...(r.coSpeakers || []).filter(c => c.acceptedAt && !c.declinedAt).map(c => c.email)]);
+      addresses = [...new Set(contacts)].map(email => ({ email, key:hash(email) }))
+        .filter(r => !row.lastBatch || r.key > row.lastBatch).sort((a,b) => a.key < b.key ? -1 : 1);
+    }
+    const batch = addresses.slice(0, 15);
+    row.version = randomUUID();
+    row.delivery.pending = addresses.length - batch.length;
+    if (batch.length) {
+      row.lastBatch = batch.at(-1).key;
+      row.delivery.sending = batch.length;
+      row.reservedUntil = Date.now() + 60_000;
+    }
+    await store.write({ pk, sk, version: existing?.version ?? null, item: row }, ...guards);
+    if (batch.length) {
+      for (let index = 0; index < batch.length; index += 5) {
+        const results = await Promise.allSettled(batch.slice(index, index + 5).map(({ email:to }) => sendMail({
+          to, subject: 'AWS Day ' + city.name + ': ' + row.subject,
+          body: row.body + '\n\nEvent portal: ' + portalUrl(slug, role),
+        }, { city, role, kind:'Group update' })));
+        const sent = results.filter(result => result.status === 'fulfilled').length;
         row.delivery.sent += sent;
         row.delivery.failed += results.length - sent;
-        row.delivery.pending -= results.length;
-        const version = row.version;
-        row.version = randomUUID();
-        await store.write({ pk, sk, version, item: row });
       }
+      delete row.delivery.sending;
+      const version = row.version;
+      row.version = randomUUID();
+      await store.write({ pk, sk, version, item: row });
     }
     return showNotice(row, true);
   }
@@ -540,6 +634,13 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
             return new Response(data, { headers: { ...apiHeaders, 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff' } });
           }
           case '/api/me': return json({ data: await getMe(await auth.session(request)) });
+          case '/api/federation': return json({ data: await federation.status(await auth.session(request)) });
+          case '/api/federation/callback': return await federation.callback(request);
+          case '/api/password': return json({ data: await auth.passwordStatus(must(await auth.session(request), 401, 'Sign in to continue.')) });
+          case '/api/submissions': return viewResponse(url, await cfp.publicList(citySlug(url.searchParams.get('slug'))));
+          case '/api/directory': return viewResponse(url, await library.directory(url.searchParams.get('id')));
+          case '/api/sessions.ics': return await library.calendar(url.searchParams.get('key'));
+          case '/api/library': return viewResponse(url, await library.view(must(await auth.session(request), 401, 'Sign in to continue.')));
           case '/api/admin': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
             must(user.admin, 403, 'Platform administrator access is required.');
@@ -561,7 +662,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
           }
           case '/api/workspace': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
-            return json({ data: await getWorkspace(citySlug(url.searchParams.get('slug')), user, url.searchParams.get('year')) });
+            return viewResponse(url, await getWorkspace(citySlug(url.searchParams.get('slug')), user, url.searchParams.get('year')));
           }
           case '/api/thread': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
@@ -572,11 +673,18 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       }
       must(request.method === 'POST', 405, 'Use GET or POST for this endpoint.');
       must(request.headers.get('origin') === url.origin, 403, 'Open AWS Day directly to make this request.');
-      const body = await readJson(request, url.pathname === '/api/photo' ? 370_000 : 120_000);
+      const body = await readJson(request, ['/api/photo', '/api/cfp'].includes(url.pathname) ? 370_000 : 120_000);
       switch (url.pathname) {
         case '/api/login': return json({ data: await auth.login(body, clientIp) });
+        case '/api/federation': {
+          must(url.origin === 'https://' + publicDomain, 403, 'Use the AWS Day organizer portal for sign-in.');
+          const { data, cookie } = await federation.start(await auth.session(request), body, clientIp);
+          return json({ data }, 200, cookie);
+        }
+        case '/api/password-login':
         case '/api/verify': {
-          const { user, cookie } = await auth.verify(body, clientIp);
+          const login = url.pathname === '/api/verify' ? auth.verify : auth.passwordLogin;
+          const { user, cookie } = await login(body, clientIp);
           return json({ data: await getMe(user) }, 200, cookie);
         }
         case '/api/logout': return json({ data: null }, 200, await auth.logout(request));
@@ -596,6 +704,15 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
         case '/api/apply': return json({ data: await apply(user, body) });
         case '/api/review': return json({ data: await review(user, body) });
         case '/api/participant': return json({ data: await participants.update(user, body) });
+        case '/api/password': return json({ data: await auth.passwordChange(request, user, body) });
+        case '/api/meetups': return json({ data: await meetups.update(user, body) });
+        case '/api/demo': return json({ data: await demo.update(user, body) });
+        case '/api/exports': return json({ data: await exports.update(user, body) });
+        case '/api/cfp': return json({ data: await cfp.update(user, body) });
+        case '/api/evaluations': return json({ data: await evaluations.update(user, body) });
+        case '/api/attendee': return json({ data: await attendees.update(user, body) });
+        case '/api/desk': return json({ data: await desk(user, body, participants) });
+        case '/api/library': return json({ data: await library.update(user, body) });
         case '/api/message': return json({ data: await participants.message(user, body) });
         case '/api/operations': return json({ data: await operations.update(user, body) });
         case '/api/announcement': return json({ data: await announce(user, body) });
@@ -609,7 +726,8 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     }
   }
 
-  return { handle, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto };
+  return { handle, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto,
+    attendeeRoute: attendees.route, meetups: meetups.publicList };
 }
 
 export async function createAwsService(env = process.env) {
