@@ -1,5 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: AWS Day global homepage and city organizer platform
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 Parameters:
   ArtifactBucket:
     Type: String
@@ -22,6 +25,16 @@ Parameters:
     Type: String
     Default: ''
     Description: Reviewer notified of new city requests and granted platform review access
+  GoogleOAuthSecretName:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|awsday-global/oauth/google(-[A-Za-z0-9][A-Za-z0-9_-]{0,62})?)'
+    Description: Optional Google OAuth secret name in Secrets Manager. An empty value disables Google sign-in.
+  MicrosoftOAuthSecretName:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|awsday-global/oauth/microsoft(-[A-Za-z0-9][A-Za-z0-9_-]{0,62})?)'
+    Description: Optional Microsoft OAuth secret name in Secrets Manager. An empty value disables Microsoft sign-in.
   CertificateArn:
     Type: String
     Default: ''
@@ -33,6 +46,8 @@ Parameters:
 Conditions:
   CustomDomains: !Not [!Equals [!Ref CertificateArn, '']]
   ServeCa: !Equals [!Ref IncludeCaAlias, 'true']
+  GoogleSignIn: !Not [!Equals [!Ref GoogleOAuthSecretName, '']]
+  MicrosoftSignIn: !Not [!Equals [!Ref MicrosoftOAuthSecretName, '']]
 Resources:
   PlatformTable:
     Type: AWS::DynamoDB::Table
@@ -110,6 +125,12 @@ Resources:
       RetentionInDays: 30
   Web:
     Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Resolve optional OAuth credentials at deployment so the portal role needs no access to Secrets Manager.
+        must:
+          - Enable both credentials for a provider together and leave email-code access available independently.
+          - Keep secret values out of parameters, outputs and public assets.
     Properties:
       FunctionName: !Sub ${AWS::StackName}-web
       Code:
@@ -130,6 +151,22 @@ Resources:
           PLATFORM_LOGIN_SECRET: !Sub '{{resolve:secretsmanager:${LoginSecret}:SecretString}}'
           PLATFORM_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           PLATFORM_STAGE_HOST: auto
+          PLATFORM_GOOGLE_CLIENT_ID: !If
+            - GoogleSignIn
+            - !Sub '{{resolve:secretsmanager:${GoogleOAuthSecretName}:SecretString:clientId}}'
+            - !Ref AWS::NoValue
+          PLATFORM_GOOGLE_CLIENT_SECRET: !If
+            - GoogleSignIn
+            - !Sub '{{resolve:secretsmanager:${GoogleOAuthSecretName}:SecretString:clientSecret}}'
+            - !Ref AWS::NoValue
+          PLATFORM_MICROSOFT_CLIENT_ID: !If
+            - MicrosoftSignIn
+            - !Sub '{{resolve:secretsmanager:${MicrosoftOAuthSecretName}:SecretString:clientId}}'
+            - !Ref AWS::NoValue
+          PLATFORM_MICROSOFT_CLIENT_SECRET: !If
+            - MicrosoftSignIn
+            - !Sub '{{resolve:secretsmanager:${MicrosoftOAuthSecretName}:SecretString:clientSecret}}'
+            - !Ref AWS::NoValue
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:

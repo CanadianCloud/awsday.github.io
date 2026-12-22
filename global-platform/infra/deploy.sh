@@ -9,6 +9,27 @@ stack="${AWS_DAY_STACK:-awsday-global}"
 : "${AWS_DAY_MAIL_FROM:?Set this to the verified AWS Day sender address.}"
 : "${AWS_DAY_MAIL_IDENTITY:?Set this to the SES verified sender email or domain identity.}"
 
+# Omit each optional parameter to preserve its previous setting on updates.
+# An explicitly empty provider name removes its client credentials.
+optional_params=()
+if [[ ${AWS_DAY_MASTER_ADMIN_EMAIL+x} ]]; then
+  optional_params+=("MasterAdminEmail=$AWS_DAY_MASTER_ADMIN_EMAIL")
+fi
+if [[ ${AWS_DAY_GOOGLE_OAUTH_SECRET_NAME+x} ]]; then
+  if [[ ! $AWS_DAY_GOOGLE_OAUTH_SECRET_NAME =~ ^(awsday-global/oauth/google(-[A-Za-z0-9][A-Za-z0-9_-]{0,62})?)?$ ]]; then
+    echo 'Set AWS_DAY_GOOGLE_OAUTH_SECRET_NAME to the Google secret name or an empty string.' >&2
+    exit 1
+  fi
+  optional_params+=("GoogleOAuthSecretName=$AWS_DAY_GOOGLE_OAUTH_SECRET_NAME")
+fi
+if [[ ${AWS_DAY_MICROSOFT_OAUTH_SECRET_NAME+x} ]]; then
+  if [[ ! $AWS_DAY_MICROSOFT_OAUTH_SECRET_NAME =~ ^(awsday-global/oauth/microsoft(-[A-Za-z0-9][A-Za-z0-9_-]{0,62})?)?$ ]]; then
+    echo 'Set AWS_DAY_MICROSOFT_OAUTH_SECRET_NAME to the Microsoft secret name or an empty string.' >&2
+    exit 1
+  fi
+  optional_params+=("MicrosoftOAuthSecretName=$AWS_DAY_MICROSOFT_OAUTH_SECRET_NAME")
+fi
+
 for executable in aws node npm zip openssl; do
   command -v "$executable" >/dev/null || { echo "Install $executable before deploying." >&2; exit 1; }
 done
@@ -54,13 +75,9 @@ key="releases/$digest.zip"
 aws s3api put-object --bucket "$bucket" --key "$key" --body "$build_dir/platform.zip" \
   --expected-bucket-owner "$account" --server-side-encryption AES256 --region "$region" >/dev/null
 
-master_params=()
-if [[ ${AWS_DAY_MASTER_ADMIN_EMAIL+x} ]]; then
-  master_params+=("MasterAdminEmail=$AWS_DAY_MASTER_ADMIN_EMAIL")
-fi
 aws cloudformation deploy --region "$region" --stack-name "$stack" --template-file "$project_dir/infra/stack.yaml" \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "${master_params[@]}" "ArtifactBucket=$bucket" "ArtifactKey=$key" "MailFrom=$AWS_DAY_MAIL_FROM" \
+  --parameter-overrides "${optional_params[@]}" "ArtifactBucket=$bucket" "ArtifactKey=$key" "MailFrom=$AWS_DAY_MAIL_FROM" \
   "MailIdentity=$AWS_DAY_MAIL_IDENTITY" "AdminEmails=$AWS_DAY_ADMIN_EMAILS" \
   "ReviewEmail=$AWS_DAY_REVIEW_EMAIL" \
   "CertificateArn=${AWS_DAY_CERTIFICATE_ARN:-}" "IncludeCaAlias=${AWS_DAY_INCLUDE_CA_ALIAS:-false}"

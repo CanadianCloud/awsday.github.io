@@ -70,3 +70,32 @@ node infra/cutover.mjs rollback awsday-org-dns.json
 ```
 
 For a domain delegated outside Route 53, use its provider's equivalent apex alias record to the CloudFront distribution and update only the named web records. Leave city and mail DNS in place. Verify every domain before considering the cutover complete.
+
+## Optional Google and Microsoft sign-in
+
+Register a confidential **Web** application with each provider you want to enable. Use the production origin and copy the callback exactly, without a trailing slash. The CloudFront preview is unsuitable for these registrations.
+
+| Provider | Audience | Redirect URI | Secrets Manager name |
+| --- | --- | --- | --- |
+| [Google Auth Platform](https://console.cloud.google.com/auth/clients) | External, Web application | `https://awsday.org/api/federation/callback/google` | `awsday-global/oauth/google` |
+| [Microsoft Entra](https://entra.microsoft.com/) | Any Entra ID tenant and personal Microsoft accounts, Web platform | `https://awsday.org/api/federation/callback/microsoft` | `awsday-global/oauth/microsoft` |
+
+Google uses the `openid email` scopes. Configure the support address, authorized domain `awsday.org` and privacy policy in Google Auth Platform. For general use, publish the external app and complete any required verification. Microsoft uses the `common` authority and `openid` for work, school and personal accounts. Both use the authorization code flow. Leave implicit grants disabled.
+
+In **AWS Secrets Manager**, in the stack account and region (normally `ca-central-1`), create one secret per provider using **Other type of secret** and the names above. Give each secret two case-sensitive string fields.
+
+- `clientId` is the Google client ID or the Microsoft **Application (client) ID**.
+- `clientSecret` is the provider's secret value. Microsoft displays the **Value** once. The **Secret ID** cannot authenticate the application.
+
+Enter the values directly into Secrets Manager. Keep them out of chat, files, command arguments and deployment logs. Only the **secret names** go into the CloudFormation parameters `GoogleOAuthSecretName` and `MicrosoftOAuthSecretName`. CloudFormation needs access to resolve each selected secret. The Web function receives the resolved values in its environment, so restrict access to read its configuration. Its runtime role needs no new permissions.
+
+On a new stack, both providers are disabled by default. When updating a stack, omitting a provider parameter preserves its current setting. An explicitly empty name disables that provider. For a full deployment, retain the production mail, administrator, certificate and domain variables from the earlier steps and set the desired names before running `bash infra/deploy.sh`.
+
+```sh
+export AWS_DAY_GOOGLE_OAUTH_SECRET_NAME=awsday-global/oauth/google
+export AWS_DAY_MICROSOFT_OAUTH_SECRET_NAME=awsday-global/oauth/microsoft
+```
+
+For a credentials-only update, use the current stack template with these parameters and preserve the artifact key and all unrelated parameters. Check the change set for a Web function configuration update. Test each enabled option on [the portal](https://awsday.org/organize/) with a non-administrator account. Sign in by email code, connect the provider, sign out, sign in through the provider, then use a fresh email code to test disconnection. Platform administrators keep signing in by email code.
+
+**Rotation.** Changing the stored value alone does not refresh the running function. Create a replacement secret with a suffix such as `-v2`, update that provider's stack parameter, verify sign-in, then retire the previous credential. Keep the existing provider registration and client ID so existing account links continue to work.

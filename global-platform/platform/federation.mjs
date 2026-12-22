@@ -7,15 +7,17 @@ import { must } from './editions.mjs';
 const providers = {
   google: {
     name: 'Google',
+    scope: 'openid email',
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
     token: 'https://oauth2.googleapis.com/token',
     keys: 'https://www.googleapis.com/oauth2/v3/certs',
   },
   microsoft: {
-    name: 'Microsoft work or school',
-    authorize: 'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize',
-    token: 'https://login.microsoftonline.com/organizations/oauth2/v2.0/token',
-    keys: 'https://login.microsoftonline.com/organizations/discovery/v2.0/keys',
+    name: 'Microsoft',
+    scope: 'openid',
+    authorize: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    token: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    keys: 'https://login.microsoftonline.com/common/discovery/v2.0/keys',
   },
 };
 
@@ -41,7 +43,8 @@ function issuerFor(id, claims, key) {
   }
   const tenant = claims.tid;
   requireValid(typeof tenant === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(tenant));
-  requireValid(tenant.toLowerCase() !== '9188040d-6c67-4c5b-b112-36a304b66dad');
+  // Consumer and organizational tenants both require an exact issuer match.
+  // A key pinned to one tenant cannot authenticate users of any other tenant.
   const pattern = 'https://login.microsoftonline.com/{tenantid}/v2.0';
   const issuer = pattern.replace('{tenantid}', tenant);
   requireValid(claims.iss === issuer && [pattern, issuer].includes(key.issuer));
@@ -85,14 +88,14 @@ function redirect(outcome, sessionCookie) {
 
 export function createFederation({ store, auth, publicDomain, now = () => new Date(), config, fetchImpl = config?.fetchImpl ?? fetch }) {
   const clock = () => Math.floor(now().getTime() / 1000);
-  const callbackUrl = 'https://' + publicDomain + '/api/federation/callback';
+  const callbackBase = 'https://' + publicDomain + '/api/federation/callback/';
   const clients = new Map();
   for (const [id, info] of Object.entries(providers)) {
     const prefix = 'PLATFORM_' + id.toUpperCase();
     const clientId = config ? config[id]?.clientId : process.env[prefix + '_CLIENT_ID'];
     const clientSecret = config ? config[id]?.clientSecret : process.env[prefix + '_CLIENT_SECRET'];
     if (clientId?.trim() && clientSecret?.trim()) {
-      clients.set(id, { ...info, id, clientId, clientSecret, redirectUri: callbackUrl + '?provider=' + id });
+      clients.set(id, { ...info, id, clientId, clientSecret, redirectUri: callbackBase + id });
     }
   }
 
@@ -143,7 +146,7 @@ export function createFederation({ store, auth, publicDomain, now = () => new Da
     });
     const url = new URL(client.authorize);
     url.search = new URLSearchParams({
-      response_type: 'code', scope: 'openid', client_id: client.clientId, prompt: 'select_account',
+      response_type: 'code', scope: client.scope, client_id: client.clientId, prompt: 'select_account',
       redirect_uri: client.redirectUri, state, nonce, code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     });
@@ -159,15 +162,16 @@ export function createFederation({ store, auth, publicDomain, now = () => new Da
   async function callback(request) {
     try {
       const url = new URL(request.url);
-      requireValid(request.method === 'GET' && url.origin + url.pathname === callbackUrl);
+      const client = clients.get(url.pathname.split('/').at(-1));
+      requireValid(client && request.method === 'GET' && url.origin + url.pathname === client.redirectUri &&
+        !url.searchParams.has('provider'));
       const param = name => {
         const values = url.searchParams.getAll(name);
         requireValid(values.length === 1);
         return values[0];
       };
       const state = param('state');
-      const client = clients.get(param('provider'));
-      requireValid(client && opaque.test(state));
+      requireValid(opaque.test(state));
       const bindings = (request.headers.get('cookie') || '').split(';').map(x => x.trim())
         .filter(x => x.startsWith(cookieName + '=')).map(x => x.slice(cookieName.length + 1));
       requireValid(bindings.length === 1 && opaque.test(bindings[0]));

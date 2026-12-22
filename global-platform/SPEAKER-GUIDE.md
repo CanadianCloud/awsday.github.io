@@ -50,7 +50,7 @@ The Web service supports these confidential client registrations. Supply credent
 
 | Provider | Exact callback URL | Server environment variables |
 | --- | --- | --- |
-| Google | `https://awsday.org/api/federation/callback?provider=google` | `PLATFORM_GOOGLE_CLIENT_ID` and `PLATFORM_GOOGLE_CLIENT_SECRET` |
-| Microsoft work or school | `https://awsday.org/api/federation/callback?provider=microsoft` | `PLATFORM_MICROSOFT_CLIENT_ID` and `PLATFORM_MICROSOFT_CLIENT_SECRET` |
+| Google | `https://awsday.org/api/federation/callback/google` | `PLATFORM_GOOGLE_CLIENT_ID` and `PLATFORM_GOOGLE_CLIENT_SECRET` |
+| Microsoft work, school and personal | `https://awsday.org/api/federation/callback/microsoft` | `PLATFORM_MICROSOFT_CLIENT_ID` and `PLATFORM_MICROSOFT_CLIENT_SECRET` |
 
-A missing credential pair hides that provider. Verify linking, sign-in, disconnection and session revocation with non-administrator test accounts before announcing availability.
+Follow the [AWS Secrets Manager setup instructions](infra/README.md) for deployment. A missing credential pair hides that provider. Verify linking, sign-in, disconnection and session revocation with non-administrator test accounts before announcing availability.

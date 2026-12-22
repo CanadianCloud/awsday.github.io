@@ -42,10 +42,10 @@ async function setup() {
   async function fetchImpl(url, options) {
     requests++;
     assert.equal(options.redirect, 'error');
-    const provider = new URL(challenge.get('redirect_uri')).searchParams.get('provider');
+    const provider = new URL(challenge.get('redirect_uri')).pathname.split('/').at(-1);
     const microsoft = provider === 'microsoft';
     if (options.method === 'POST') {
-      assert.equal(url, microsoft ? authority + 'organizations/oauth2/v2.0/token' : 'https://oauth2.googleapis.com/token');
+      assert.equal(url, microsoft ? authority + 'common/oauth2/v2.0/token' : 'https://oauth2.googleapis.com/token');
       assert.equal(options.body.get('code'), 'test-code');
       assert.equal(options.body.get('client_id'), config[provider].clientId);
       assert.equal(options.body.get('client_secret'), config[provider].clientSecret);
@@ -63,7 +63,7 @@ async function setup() {
       if (answer.tampered) signature[0] ^= 1;
       return Response.json({ id_token: data + '.' + signature.toString('base64url') });
     }
-    assert.equal(url, microsoft ? authority + 'organizations/discovery/v2.0/keys' : 'https://www.googleapis.com/oauth2/v3/certs');
+    assert.equal(url, microsoft ? authority + 'common/discovery/v2.0/keys' : 'https://www.googleapis.com/oauth2/v3/certs');
     return Response.json({ keys: [{ ...baseKey, issuer: authority + '{tenantid}/v2.0', ...answer.key }] });
   }
   const options = { store, auth, publicDomain: 'awsday.org', config: { ...config, fetchImpl }, now: () => new Date(time * 1000) };
@@ -76,10 +76,11 @@ async function setup() {
     const url = new URL(start.data.url);
     assert.equal(url.origin, provider === 'google' ? googleIssuer : 'https://login.microsoftonline.com');
     challenge = url.searchParams;
-    assert.equal(challenge.get('scope'), 'openid');
+    assert.equal(challenge.get('scope'), provider === 'google' ? 'openid email' : 'openid');
+    if (provider === 'microsoft') assert.equal(url.pathname, '/common/oauth2/v2.0/authorize');
     assert.equal(challenge.get('response_type'), 'code');
     const target = new URL(challenge.get('redirect_uri'));
-    assert.equal(target.href, 'https://awsday.org/api/federation/callback?provider=' + provider);
+    assert.equal(target.href, 'https://awsday.org/api/federation/callback/' + provider);
     target.searchParams.set('state', challenge.get('state'));
     target.searchParams.set('code', 'test-code');
     return (session = account?.session, binding = cookie(start.cookie), address = target) =>
@@ -180,9 +181,39 @@ test('invalid signatures, token claims and Microsoft tenant keys never create li
   ]) failed(await (await begin(account, 'google', variant))());
   for (const variant of [
     { key: { issuer: authority + 'another-tenant/v2.0' } }, { claims: { tid: 'wrong' } },
-    { claims: { tid: '9188040d-6c67-4c5b-b112-36a304b66dad', iss: authority + '9188040d-6c67-4c5b-b112-36a304b66dad/v2.0' } },
+    { claims: { tid: '9188040d-6c67-4c5b-b112-36a304b66dad' } },
+    { key: { issuer: authority + '9188040d-6c67-4c5b-b112-36a304b66dad/v2.0' } },
   ]) failed(await (await begin(account, 'microsoft', variant))());
   assert.deepEqual(await store.list('FEDERATED'), []);
+});
+
+test('personal Microsoft users can link and sign in, with subjects isolated by issuer', async () => {
+  const { verify, begin, auth } = await setup();
+  const account = await verify(email);
+  const tid = '9188040d-6c67-4c5b-b112-36a304b66dad';
+  const iss = authority + tid + '/v2.0';
+  const personal = { claims: { tid, iss }, key: { issuer: iss } };
+  assert.equal((await (await begin(account, 'microsoft', personal))()).headers.get('location'), '/organize/?federation=linked');
+  failed(await (await begin(null, 'microsoft'))());
+  const result = await (await begin(null, 'microsoft', personal))();
+  const value = result.headers.getSetCookie().find(item => item.startsWith('__Host-awsday='));
+  const session = await auth.session(new Request('https://awsday.org/', { headers: { cookie: cookie(value) } }));
+  assert.equal(session.email, email);
+});
+
+test('callback path must match the pending provider and cannot be overridden', async () => {
+  const { verify, begin, count, challengeFor, federation } = await setup();
+  const account = await verify(email);
+  const start = await federation.start(account.user, { action: 'link', provider: 'google' });
+  const params = challengeFor(start.data.url);
+  for (const path of ['microsoft', 'google?provider=microsoft', 'google/extra']) {
+    const url = new URL('https://awsday.org/api/federation/callback/' + path);
+    url.searchParams.set('state', params.get('state'));
+    url.searchParams.set('code', 'test-code');
+    failed(await federation.callback(new Request(url, { headers: { cookie: account.session + '; ' + cookie(start.cookie) } })));
+  }
+  assert.equal(count(), 0);
+  assert.equal((await (await begin(account))()).headers.get('location'), '/organize/?federation=linked');
 });
 
 test('portal routes enforce origin, return cookies and authorize a linked user through /api/me', async () => {

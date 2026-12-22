@@ -635,7 +635,8 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
           }
           case '/api/me': return json({ data: await getMe(await auth.session(request)) });
           case '/api/federation': return json({ data: await federation.status(await auth.session(request)) });
-          case '/api/federation/callback': return await federation.callback(request);
+          case '/api/federation/callback/google':
+          case '/api/federation/callback/microsoft': return await federation.callback(request);
           case '/api/password': return json({ data: await auth.passwordStatus(must(await auth.session(request), 401, 'Sign in to continue.')) });
           case '/api/submissions': return viewResponse(url, await cfp.publicList(citySlug(url.searchParams.get('slug'))));
           case '/api/directory': return viewResponse(url, await library.directory(url.searchParams.get('id')));
