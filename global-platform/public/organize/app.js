@@ -27,6 +27,9 @@ const slug = params.get('city') || ''
 const archiveYear = /^\d{4}$/.test(params.get('year')) ? params.get('year') : ''
 const cityPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const role = Object.hasOwn(roles, params.get('role')) ? params.get('role') : ''
+// Only this tab can be requested by URL. The authorized workspace sections
+// below still determine whether the person can actually open it.
+const initialTab = cityPattern.test(slug) && !role && params.get('tab') === 'mailbox' ? 'mailbox' : 'event'
 const reviewSlug = params.get('review') || ''
 const requestedPage = params.has('directory') ? 'directory' : params.has('library') ? 'library' : params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
 const permissions = {
@@ -67,7 +70,7 @@ const state = {
   admin: null,
   reviewFocused: false,
   codeEmail: '',
-  workspaceTab: 'event',
+  workspaceTab: initialTab,
 }
 
 async function requestData(path, payload) {
@@ -84,6 +87,34 @@ async function requestData(path, payload) {
 
 function api(path, payload) {
   return payload === undefined ? readView(requestData, path) : requestData(path, payload)
+}
+
+// Provider sign-in returns to /organize/. Remember only the city in this
+// browser tab, never a redirect URL, and consume it on the first return.
+const pendingMailbox = 'awsday.pendingMailbox'
+async function loginApi(path, payload) {
+  const result = await api(path, payload)
+  if (initialTab === 'mailbox' && path === 'federation' && payload?.action === 'login' && result?.url) {
+    try {
+      sessionStorage.setItem(pendingMailbox, JSON.stringify({ slug, year: archiveYear, until: Date.now() + 600000 }))
+    } catch { /* Provider sign-in can still finish on the portal home page. */ }
+  }
+  return result
+}
+
+function resumeMailbox(me) {
+  try {
+    const saved = sessionStorage.getItem(pendingMailbox)
+    if (!saved) return false
+    sessionStorage.removeItem(pendingMailbox)
+    const next = JSON.parse(saved)
+    if (location.search || !(next.until > Date.now()) || !cityPattern.test(next.slug) ||
+      !me?.cities?.some(city => city.organizer && city.slug === next.slug)) return false
+    const query = new URLSearchParams({ city: next.slug, tab: 'mailbox' })
+    if (/^\d{4}$/.test(next.year)) query.set('year', next.year)
+    location.replace('/organize/?' + query)
+    return true
+  } catch { return false }
 }
 
 function notify(message, error = false) {
@@ -139,7 +170,7 @@ function renderAccount() {
         await action(() => api('logout', {}), async () => {
           state.codeEmail = ''
           state.reviewFocused = false
-          state.workspaceTab = 'event'
+          state.workspaceTab = initialTab
           notices.replaceChildren()
           await refresh()
         })
@@ -205,7 +236,7 @@ function loginForm() {
     field('Email address', 'email', { type: 'email', required: true, autocomplete: 'email', maxLength: 254 }),
     node('div', { className: 'row' }, button('Send sign-in code', { type: 'submit' }))),
     passwordLogin(toolsFor()),
-    federationPanel(toolsFor()),
+    federationPanel({ ...toolsFor(), api: loginApi }),
   )
 }
 
@@ -961,6 +992,7 @@ async function refresh() {
   content.setAttribute('aria-busy', 'true')
   try {
     const [me, cities] = await Promise.all([api('me'), api('cities')])
+    if (resumeMailbox(me)) return
     state.me = me
     state.cities = cities || []
     state.workspace = null

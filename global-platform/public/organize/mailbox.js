@@ -394,6 +394,7 @@ export function mailboxPanel({ workspace, api }) {
     replace(heading, tabs, search, spread(title(folders[folder]), filtered ?
       small('Clear filters', () => showList(select(folder))) :
       helper(folder === 'inbox' ? counts.unread + ' unread' : counts[folder] + ' total')),
+    folder === 'inbox' && !archived ? helper('We send the city owner and members with Communications access up to one new mail alert per day for this event. Alerts go to each sign-in address. Message contents stay in the mailbox.') : null,
     folder === 'outbox' ? helper('Each row shows one send. Open it to check delivery progress.') : null,
     folder === 'portal' ? helper('Private conversations for applications you manage. Replies stay in the participant portal.') : null,
     results, pager)

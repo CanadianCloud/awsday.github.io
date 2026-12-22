@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { hash } from '../platform/auth.mjs';
 import { createDigests } from '../platform/digest.mjs';
 import { eventKey } from '../platform/editions.mjs';
+import { createService } from '../platform/service.mjs';
 import { createMemoryStore } from '../platform/storage.mjs';
 
 const member = 'sam@people.awstest';
@@ -32,7 +33,7 @@ async function fixture() {
     await store.write({ pk: eventKey(city), sk: 'APPLICATION#' + id, item: row });
     return row;
   }
-  return { store, sent, mailer, digest, create, join, advance: minutes => { at += minutes * minute; } };
+  return { store, sent, mailer, digest, create, join, now: () => new Date(at), advance: minutes => { at += minutes * minute; } };
 }
 
 test('one daily email combines roles and proposals, isolates cities, and respects local midnight', async () => {
@@ -169,4 +170,118 @@ test('large group fan-out is resumable and a failed explicit announcement reache
   advance(60);
   assert.equal((await digest.flush()).sent, 1);
   assert.equal(sent.at(-1).to, 'recipient42@people.awstest');
+});
+
+async function inboundFixture() {
+  const { store, sent, mailer, create, join, now, advance } = await fixture();
+  const service = createService({
+    store, mailer, now, loginSecret: 'digest-test-only-more-than-thirty-two-characters',
+    masterAdminEmail: 'global@people.awstest',
+  });
+  const city = { ...await create('brisbane'), email: lead, ownerEmail: lead };
+  await store.write({ pk: 'CITIES', sk: city.slug, item: city });
+  async function grant(email, permissions, slug = city.slug) {
+    await store.write({ pk: 'CITY#' + slug, sk: 'TEAM#' + hash(email),
+      item: permissions ? { email, role: 'organizer', permissions, version: randomUUID() } : undefined });
+  }
+  const receive = (id, fields) => service.mailbox.receive({
+    slug: city.slug, from: 'private-sender@people.awstest', messageId: id + '@inbound.awstest',
+    subject: 'Confidential subject', body: 'Secret contract terms', ...fields,
+  });
+  const flush = () => service.digest.flush();
+  return { store, sent, city, grant, receive, flush, service, join, advance };
+}
+
+test('incoming mail combines with participant updates once per local day, even for concurrent SES redelivery and workers', async () => {
+  const { store, sent, city, grant, receive, flush, service, join, advance } = await inboundFixture();
+  await grant(member, ['communications']);
+  const volunteer = await join(city, 'volunteer', lead);
+  const sponsor = await join(city, 'sponsor', member);
+  await store.write(service.digest.application(city, volunteer), service.digest.application(city, sponsor));
+  const copies = await Promise.all([receive('first'), receive('first')]);
+  assert.equal(copies[0].id, copies[1].id);
+  assert.equal(copies.filter(entry => entry.duplicate).length, 1);
+  advance(5); // Mail wakes the digest on the first tick, including pending participant updates.
+  await Promise.all([flush(), flush()]);
+  assert.deepEqual(sent.map(m => m.to).sort(), [lead, member].sort());
+  for (const mail of sent) {
+    assert.equal(mail.from, 'brisbane@awsday.org');
+    assert.match(mail.body, /mail/i);
+    assert.equal(mail.body.split('https://awsday.org/organize/?city=brisbane&tab=mailbox').length, 2);
+    assert.match(mail.body, mail.to === lead ? /&role=volunteer/ : /&role=sponsor/);
+    assert.doesNotMatch(mail.body, mail.to === lead ? /&role=sponsor/ : /&role=volunteer/);
+    assert.doesNotMatch(JSON.stringify(mail), /private-sender|Confidential subject|Secret contract terms|inbound\.awstest/i);
+  }
+  await receive('second', { inReplyTo: 'first@inbound.awstest' });
+  advance(54);
+  await flush();
+  assert.equal(sent.length, 2);
+  advance(1); // Midnight in Brisbane.
+  await Promise.all([flush(), flush()]);
+  assert.deepEqual(sent.slice(2).map(m => m.to).sort(), [lead, member].sort());
+  assert.ok(sent.slice(2).every(m => m.body.includes('&tab=mailbox') && !m.body.includes('&role=')));
+  assert.equal((await receive('second')).duplicate, true);
+  advance(24 * 60);
+  await flush();
+  assert.equal(sent.length, 4, 'A later SES redelivery never creates another notification');
+});
+
+test('mail notifications exclude sibling committees, limited roles and revoked recipients at dispatch', async () => {
+  const { city, grant, store, receive, sent, flush, advance } = await inboundFixture();
+  await store.write({ pk: 'CITIES', sk: 'sydney', item: {
+    ...city, slug: 'sydney', ownerEmail: 'sydney-owner@people.awstest', version: randomUUID(),
+  } });
+  await grant('sydney-mail@people.awstest', ['communications'], 'sydney');
+  // City inboxes must never set off a chain of committee alerts.
+  await grant('sydney@awsday.org', ['communications']);
+  await grant('brisbane@awsday.org', ['communications']);
+  await grant('speaker-only@people.awstest', ['speaker']);
+  await grant('reader@people.awstest', ['reader']);
+  await grant(member, ['communications']);
+  await grant(co, ['speaker', 'communications']);
+  await receive('revocation');
+  await grant(member, null);
+  await grant(co, ['speaker']);
+  advance(10);
+  await flush();
+  assert.deepEqual(sent.map(mail => mail.to), [lead]);
+  assert.match(sent[0].body, /city=brisbane&tab=mailbox/);
+  assert.doesNotMatch(sent[0].body, /sydney/);
+});
+
+test('a rollover suppresses pending mail alerts and late replies to archived conversations', async () => {
+  const { store, sent, city, grant, receive, flush, advance } = await inboundFixture();
+  await grant(member, ['communications']);
+  const first = await receive('old-edition');
+  await store.write(
+    { pk: 'CITIES', sk: city.slug, item: { ...city, edition: '2028', version: randomUUID() } },
+    { pk: eventKey(city), sk: 'ARCHIVE#2027', item: { edition: 'initial', year: '2027' } },
+    { pk: eventKey(city, '2028'), sk: 'EVENT', item: { version: randomUUID(), event: { timezone: 'Australia/Brisbane' } } },
+  );
+  const late = await receive('late-reply', { inReplyTo: '<old-edition@inbound.awstest>' });
+  assert.equal(late.id, first.id);
+  advance(15);
+  await flush();
+  assert.deepEqual(sent, []);
+  await receive('new-edition');
+  advance(15);
+  await flush();
+  assert.deepEqual(sent.map(mail => mail.to).sort(), [lead, member].sort());
+});
+
+test('cities without an EVENT record deliver inbound alerts and reset the daily cap at UTC midnight', async () => {
+  const { store, city, sent, receive, flush, advance } = await inboundFixture();
+  await store.write({ pk: eventKey(city), sk: 'EVENT' });
+  await receive('new-city');
+  advance(10);
+  await flush();
+  assert.deepEqual(sent.map(mail => mail.to), [lead]);
+  await receive('same-day');
+  advance(10 * 60 + 49); // 23:59 UTC
+  await flush();
+  assert.equal(sent.length, 1);
+  advance(1);
+  await flush();
+  assert.deepEqual(sent.map(mail => mail.to), [lead, lead]);
+  assert.ok(sent.every(mail => mail.body.includes('city=brisbane&tab=mailbox')));
 });

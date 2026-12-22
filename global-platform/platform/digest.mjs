@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from './auth.mjs';
-import { checkVersion, editionOf, eventKey } from './editions.mjs';
+import { checkVersion, cityKey, editionOf, eventKey, ownerOf, permissionsOf } from './editions.mjs';
 import { emailAddress, roles } from './event.mjs';
 import { speakerCalendar } from './desk.mjs';
-import { cityMailAddress } from './mail-address.mjs';
+import { cityMailAddress, mailCity } from './mail-address.mjs';
 import { WriteConflict } from './storage.mjs';
 
 // These two partitions contain short-lived change markers only. No message text,
@@ -105,6 +105,23 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
     }
   }
 
+  // Look up the current team again on every attempt, including next-day
+  // deliveries. Keep the raw membership version for the send reservation.
+  async function mailboxRecipients(city) {
+    const audience = new Map();
+    const members = await store.list(cityKey(city.slug), 'TEAM#');
+    for (const member of [...members, { role: 'owner', email: ownerOf(city) }]) {
+      if (member.role !== 'owner' && (member.role !== 'organizer' || !permissionsOf(member).includes('communications'))) continue;
+      const to = address(member.email);
+      if (!to) continue;
+      // Never trigger another city's inbox notification from this one.
+      const slug = mailCity(to);
+      if (slug && (slug === city.slug || (await store.get('CITIES', slug))?.status === 'approved')) continue;
+      audience.set(hash(to), { to, member });
+    }
+    return audience;
+  }
+
   async function flush({ limit = 50, deadline = Infinity } = {}) {
     const stats = { sent: 0, failed: 0, deferred: 0 };
     const start = now().getTime();
@@ -116,29 +133,35 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
       if (!events.has(key)) events.set(key, []);
       events.get(key).push(task);
     }
-    for (const [pk, tasks] of events) {
+    for (const [pk, markers] of events) {
       if (!timeLeft() || stats.sent + stats.failed >= limit) break;
       try {
-        const city = await store.get('CITIES', tasks[0].slug);
+        const city = await store.get('CITIES', markers[0].slug);
         if (city?.status !== 'approved' || eventKey(city) !== pk) {
-          await discard(tasks);
+          await discard(markers);
           continue;
         }
         const saved = await store.get(pk, 'EVENT');
-        if (!saved) continue;
-        const dateAt = localDate(saved.event.timezone);
+        // A city can receive mail before the owner creates the first event.
+        const tasks = saved ? markers : markers.filter(t => t.role === 'mailbox');
+        if (!tasks.length) continue;
+        const dateAt = localDate(saved?.event.timezone);
         const day = dateAt(now());
         const prefix = 'DIGEST#' + day + '#';
         const claimed = new Set((await store.list(pk, prefix)).map(item => item.sk));
         // Don't reload an entire city's applications every five minutes just
         // to wait for tomorrow. Read individual records for small queues.
-        const ids = new Set(tasks.filter(t => t.id && !claimed.has(prefix + t.target)).map(t => t.id));
-        const fanout = tasks.some(t => t.pk === GROUPS);
-        if (!fanout && !ids.size) {
+        const pending = tasks.filter(t => t.pk === GROUPS || !claimed.has(prefix + t.target));
+        if (!pending.length) {
           stats.deferred += new Set(tasks.map(t => t.target)).size;
           continue;
         }
-        const [prefs, program] = await Promise.all([store.get(pk, 'DESK'), store.get(pk, 'PROGRAM')]);
+        const team = pending.some(t => t.role === 'mailbox') ? await mailboxRecipients(city) : new Map();
+        const participants = pending.filter(t => t.role !== 'mailbox');
+        const ids = new Set(participants.filter(t => t.id).map(t => t.id));
+        const fanout = participants.some(t => t.pk === GROUPS);
+        const [prefs, program] = pending.some(t => t.kind === 'schedule')
+          ? await Promise.all([store.get(pk, 'DESK'), store.get(pk, 'PROGRAM')]) : [];
         const records = fanout || ids.size > 15
           ? await store.list(pk, 'APPLICATION#')
           : (await Promise.all([...ids].map(id => store.get(pk, 'APPLICATION#' + id)))).filter(Boolean);
@@ -149,7 +172,8 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
         function collect(task) {
           if (claimed.has(prefix + task.target)) { deferred.add(task.target); return; }
           const row = apps.get(task.id);
-          const to = row?.role === task.role && recipients(row, task.kind).find(email => hash(email) === task.target);
+          const to = task.role === 'mailbox' ? team.get(task.target)?.to :
+            row?.role === task.role && recipients(row, task.kind).find(email => hash(email) === task.target);
           if (!to) { stale.push(task); return; }
           if (!recipientsByHash.has(task.target)) recipientsByHash.set(task.target, { to, items: [] });
           recipientsByHash.get(task.target).items.push(task);
@@ -160,12 +184,18 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
           // A cursor and the newly queued recipients commit together. A worker
           // timeout never leaves part of a large group silently unqueued.
           const audience = new Map();
-          for (const row of records) {
-            if (row.role !== task.role) continue;
-            for (const email of recipients(row, task.kind)) {
-              const target = hash(email);
-              if ((!task.only || task.only.includes(target)) && (!task.cursor || target > task.cursor)) {
-                audience.set(target, row.id);
+          if (task.role === 'mailbox') {
+            for (const target of team.keys()) {
+              if (!task.cursor || target > task.cursor) audience.set(target, null);
+            }
+          } else {
+            for (const row of records) {
+              if (row.role !== task.role) continue;
+              for (const email of recipients(row, task.kind)) {
+                const target = hash(email);
+                if ((!task.only || task.only.includes(target)) && (!task.cursor || target > task.cursor)) {
+                  audience.set(target, row.id);
+                }
               }
             }
           }
@@ -187,29 +217,38 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
         for (const [target, { to, items }] of recipientsByHash) {
           if (!timeLeft() || stats.sent + stats.failed >= limit || dateAt(now()) !== day) break;
           const sk = prefix + target;
-          if (!items.some(task => task.at + settle <= start)) { stats.deferred++; continue; }
-          const byRole = new Map(items.map(task => [task.role, apps.get(task.id)]));
-          const sessions = prefs?.calendar ? [...new Set(items.filter(t => t.kind === 'schedule')
+          const inbox = items.some(task => task.role === 'mailbox');
+          if (!inbox && !items.some(task => task.at + settle <= start)) { stats.deferred++; continue; }
+          const byRole = new Map(items.filter(task => task.role !== 'mailbox').map(task => [task.role, apps.get(task.id)]));
+          const sessions = saved && prefs?.calendar ? [...new Set(items.filter(t => t.kind === 'schedule')
             .map(t => apps.get(t.id)).filter(row => row.slot && !row.withdrawnAt && row.status === 'approved'))] : [];
           const links = [...byRole.keys()].map(role => role[0].toUpperCase() + role.slice(1) + ' portal\n' + portalUrl(city.slug, role));
+          if (inbox) {
+            const url = new URL(portalUrl(city.slug));
+            url.searchParams.set('tab', 'mailbox');
+            links.unshift('New email in your shared committee inbox. Sign in to read it.\n' + url.href);
+          }
+          const subject = !inbox ? 'Portal updates' : byRole.size ? 'New mail and portal updates' : 'New committee mail';
           const message = {
             from: cityMailAddress(city.slug) || undefined, to,
-            subject: 'AWS Day ' + city.name.replace(/[\r\n]/g, ' ') + ' • Portal updates',
-            body: ['Your event portal has updates. Sign in to read them privately.', ...links,
+            subject: 'AWS Day ' + city.name.replace(/[\r\n]/g, ' ') + ' • ' + subject,
+            body: [...(byRole.size ? ['Your event portal has updates. Sign in to read them privately.'] : []), ...links,
               'We combine updates for this event into one notification per day.'].join('\n\n'),
-            calendar: calendar(sessions, saved.event, pk, now()),
+            calendar: calendar(sessions, saved?.event, pk, now()),
           };
           const version = randomUUID();
           const reservation = { version, expiresAt: expiry(start), status: 'sending' };
           // Reserve before contacting SES. Simultaneous workers and ambiguous
           // timeouts cannot re-send today. Failed attempts remain queued.
           const guards = [...byRole.values()].map(checkVersion);
+          if (inbox && team.get(target).member.role === 'organizer') guards.push(checkVersion(team.get(target).member));
           // PROGRAM changes with every managed slot or approved co-speaker
           // change. Guarding it keeps multi-session calendars in one snapshot.
           if (sessions.length) guards.push(checkVersion(prefs),
             { pk, sk: 'PROGRAM', version: program?.version ?? null, check: true });
           try {
-            await store.write(checkVersion(city), checkVersion(saved), checkVersion(items[0]), ...guards,
+            const eventGuard = saved ? checkVersion(saved) : { pk, sk: 'EVENT', version: null, check: true };
+            await store.write(checkVersion(city), eventGuard, checkVersion(items[0]), ...guards,
               { pk, sk, version: null, item: reservation });
           } catch (error) {
             if (!(error instanceof WriteConflict)) throw error;

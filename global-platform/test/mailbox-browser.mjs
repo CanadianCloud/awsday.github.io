@@ -50,6 +50,8 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   }
   const organizer = await login(owner);
   await organizer.post('team', { slug, email: helper, action: 'add', permissions: ['communications'] });
+  const editor = 'editor@example.com';
+  await organizer.post('team', { slug, email: editor, action: 'add', permissions: ['website'] });
   await organizer.post('event', { slug, event: {
     title: 'AWS Day Ottawa', published: true, timezone: 'America/Toronto', applicationOpen: { volunteer: true },
   } });
@@ -63,6 +65,7 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   });
   const errors = [];
   const attempts = [];
+  let session = applicant.cookie;
   let failLoad = true;
   let loseResponse = true;
   page.on('pageerror', error => errors.push(error.message));
@@ -78,9 +81,10 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
       return intercepted.fulfill({ status: 503, json: { error: 'Test inbox unavailable' } });
     }
     const response = await route(new Request(url, {
-      method: incoming.method(), headers: { ...await incoming.allHeaders(), cookie: organizer.cookie },
+      method: incoming.method(), headers: { ...await incoming.allHeaders(), cookie: session },
       body: incoming.postDataBuffer() || undefined,
     }), { clientIp: '127.0.0.1' });
+    if (url.pathname === '/api/verify') session = response.headers.get('set-cookie').split(';')[0];
     if (response.status >= 400) errors.push([response.status, url.pathname, await response.clone().text()]);
     if (mail && incoming.method() === 'POST' && incoming.postDataJSON().action === 'send') {
       attempts.push(incoming.postDataJSON());
@@ -104,8 +108,29 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
     assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'fits at ' + width);
   }
 
-  await page.goto(origin + '/organize/?city=' + slug);
-  await page.getByRole('button', { name: /^Communications \(1\)$/ }).click();
+  const cityPage = origin + '/organize/?city=' + slug;
+  const deepLink = cityPage + '&tab=mailbox';
+  await page.goto(deepLink);
+  await page.getByText('Find your event role', { exact: true }).waitFor();
+  assert.equal(await panel.count(), 0);
+  assert.ok(failLoad, 'An applicant never fetched the mailbox');
+  session = (await login(editor)).cookie;
+  await page.goto(deepLink);
+  await page.getByRole('button', { name: 'Event website', exact: true }).waitFor();
+  assert.equal(await page.locator('#nav-mailbox').count(), 0);
+  assert.ok(failLoad, 'A website editor never fetched the mailbox');
+  session = organizer.cookie;
+  await page.goto(cityPage + '&tab=team');
+  await page.getByRole('button', { name: 'Event website', exact: true }).waitFor();
+  assert.equal(await page.locator('[aria-current=page]').first().innerText(), 'Event website');
+  session = '';
+  await page.goto(deepLink);
+  await page.getByLabel('Email address', { exact: true }).fill(owner);
+  await page.getByRole('button', { name: 'Send sign-in code' }).click();
+  const code = page.getByLabel('Email code', { exact: true });
+  await code.waitFor();
+  await code.fill(out.at(-1).body.match(/\b\d{8}\b/)[0]);
+  await page.getByRole('button', { name: 'Verify and sign in' }).click();
   await panel.getByText('Test inbox unavailable').waitFor();
   await click('Try again');
   await panel.getByText(slug + '@awsday.org').waitFor();
@@ -214,5 +239,20 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, volunteer);
   assert.equal(sent[0].from, 'ottawa@awsday.org');
+  // Simulate the provider returning to the portal root in the same tab.
+  session = '';
+  await page.route(origin + '/api/federation', intercepted => {
+    if (intercepted.request().method() === 'POST') {
+      session = organizer.cookie;
+      return intercepted.fulfill({ json: { data: { url: '/organize/' } } });
+    }
+    return intercepted.fulfill({ json: { data: { providers: [{ id: 'google', name: 'Google' }] } } });
+  });
+  await page.goto(deepLink);
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  await entry('Arrival details').waitFor();
+  assert.equal(page.url(), deepLink);
+  await page.goto(origin + '/organize/');
+  await page.getByText('Your event workspaces', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });
