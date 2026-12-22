@@ -414,6 +414,9 @@ export function createHttpHandler({
       });
     }
 
+    if (isApex && (url.pathname === '/privacy/' || url.pathname === '/privacy')) {
+      return (await staticFile('/privacy/index.html', headOnly, directory)) ?? notFound(origin, headOnly);
+    }
     const isWorkspace = url.pathname === '/organize/' || url.pathname === '/organize';
     if (slug && isWorkspace) {
       const target = new URL('/organize/' + url.search, origin);
