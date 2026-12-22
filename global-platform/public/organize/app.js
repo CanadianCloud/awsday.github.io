@@ -17,6 +17,7 @@ import { readView } from './api.js'
 import { meetupsPanel } from './meetups.js'
 import { demoPanel } from './demo.js'
 import { conversation } from './conversation.js'
+import { mailboxPanel } from './mailbox.js'
 import { eventEditor, portalEditor, profileImage } from './event-editor.js'
 import { githubPanel } from './github.js'
 import { archivedEvent, yearsPanel } from './years.js'
@@ -34,7 +35,7 @@ const permissions = {
   sponsor: ['Sponsors', 'Manage sponsorship applications and sponsor communications.'],
   volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
   operations: ['Committee operations', 'Plan tasks, meetings and event-day duties. All committee members can see the plan and update their assigned tasks.'],
-  communications: ['Communications', 'Post updates and email any approved participant group.'],
+  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email approved groups. Private portal conversations require the relevant group permission.'],
 }
 const exclusive = {
   evaluator: ['Evaluator', 'Vote in assigned review plans without access to applications or committee records.'],
@@ -91,7 +92,7 @@ function notify(message, error = false) {
 }
 
 function mayLeaveEditor() {
-  return !content.querySelector('.website-form[data-unsaved]') || window.confirm('Leave the editor and discard unsaved changes?')
+  return !content.querySelector('.website-form[data-unsaved], .mailbox [data-unsaved]') || window.confirm('Discard unsaved changes and leave this page?')
 }
 
 async function action(promise, success) {
@@ -490,6 +491,7 @@ function participantPanel(selectedRole, workspace) {
   const apply = open && (selectedRole === 'speaker' || !existing.length)
   return node('div', { className: 'stack' },
     node('div', { className: 'row' }, link('All event roles', portalUrl(slug)), link('View event site', viewCityUrl(slug))),
+    paragraph('Portal updates go to ' + state.me.email + ' in one daily notification per event. Direct emails from the committee arrive separately.', 'helper'),
     selectedRole === 'speaker' ? speakerAlert(workspace) : null,
     existing.length ? panel(selectedRole === 'speaker' ? 'Your sessions' : 'Your application', existing) : null,
     eligible ? panel(info.label + ' information',
@@ -593,7 +595,7 @@ function applicationReview(record) {
     ),
     isSpeaker ? field('Feedback to share on a new decision', 'feedback', { type: 'textarea', maxLength: 2500,
       help: 'The speaker can read this in their portal. It also appears in a decision email.' }) : null,
-    checkbox('Email the applicant if the status changes', 'email'),
+    checkbox('Send the decision by email now if the status changes (separate from daily updates)', 'email'),
     node('div', { className: 'row' },
       button('Save review', { type: 'submit', className: 'button secondary' }),
     )),
@@ -635,7 +637,7 @@ function communicationPanel(workspace) {
     workspace.announcements?.length ? announcementList(workspace.announcements) : empty('No updates were posted that year.'))
   const audiences = Object.keys(roles).filter(role => can(workspace, role) || can(workspace, 'communications'))
   return panel('Message approved participants',
-    paragraph('Updates appear in the selected role’s portal. You can also email the approved participants in that role.', 'subtle'),
+    paragraph('Approved participants see the update in their portal and get a daily notification. Select the email option to send this update in full now instead.', 'subtle'),
     form(data => action(() => sendBatches({
       slug, edition: workspace.edition,
       role: value(data, 'role'),
@@ -784,11 +786,13 @@ function teamPanel(workspace) {
 
 function organizerView(workspace) {
   const archive = workspace.archived
+  const mailLabel = count => archive ? 'Archived mail' : 'Communications' + (count ? ' (' + count + ')' : '')
   const allowedRoles = Object.keys(roles).filter(key => can(workspace, key))
   const limited = workspace.permissions?.find(key => exclusive[key])
   const tools = toolsFor(workspace)
   const sections = [
     can(workspace, 'website') && ['event', archive ? 'Event archive' : 'Event website'],
+    workspace.mailbox && ['mailbox', mailLabel(workspace.mailbox.unread)],
     ...allowedRoles.map(role => [role, role === 'speaker' ? 'Speaker proposals' : roles[role].plural]),
     (allowedRoles.length || can(workspace, 'communications')) && ['updates', archive ? 'Past updates' : 'Updates and email'],
     (can(workspace, 'speaker') || limited === 'evaluator') && ['evaluations', 'Evaluations'],
@@ -809,6 +813,7 @@ function organizerView(workspace) {
       workspace.masterAdmin ? link('All city workspaces', '/organize/') : null,
       workspace.masterAdmin ? link('Review city requests', '/organize/?admin=1') : null,
       sections.map(([key, title]) => button(title, {
+        id: key === 'mailbox' ? 'nav-mailbox' : null,
         'aria-current': state.workspaceTab === key ? 'page' : null,
         onclick() {
           if (key === state.workspaceTab) return
@@ -854,6 +859,13 @@ function organizerView(workspace) {
       !event ? paragraph('Add the details you have now. Save a draft or publish the first version here. You can update the site as plans change.', 'subtle') : null,
       editor,
     )
+  } else if (selected === 'mailbox') {
+    workspace.onMailUnread = count => {
+      if (!Number.isInteger(count)) return
+      workspace.mailbox.unread = count
+      navigation.querySelector('#nav-mailbox').textContent = mailLabel(count)
+    }
+    page = mailboxPanel(tools)
   } else if (selected === 'desk') {
     page = deskPanel(tools)
   } else if (selected === 'schedule') {
@@ -990,7 +1002,7 @@ async function refresh() {
 }
 
 window.addEventListener('beforeunload', event => {
-  if (content.querySelector('.website-form[data-unsaved]')) {
+  if (content.querySelector('.website-form[data-unsaved], .mailbox [data-unsaved]')) {
     event.preventDefault()
     event.returnValue = true
   }

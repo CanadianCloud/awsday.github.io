@@ -22,8 +22,9 @@ const sign = { action: 'signAgreement', signature: 'Alex Chen', consent: true };
 
 async function setup(role) {
   const mail = [];
+  const store = createMemoryStore();
   const service = createService({
-    store: createMemoryStore(), mailer: { async send(item) { mail.push(item); } },
+    store, mailer: { async send(item) { mail.push(item); } },
     masterAdminEmail: 'owner@example.com', loginSecret: 'agreement-test-local-placeholder-value',
     now: () => new Date(clock),
   });
@@ -63,7 +64,7 @@ async function setup(role) {
     return result;
   }
   const publicEvent = async () => (await service.getPublicEvent(slug)).event;
-  return { owner, applicant, other, save, review, mail, publicEvent };
+  return { owner, applicant, other, save, review, mail, publicEvent, store };
 }
 
 test('sponsor listing requires two approvals and never exposes billing or payment data', async () => {
@@ -103,7 +104,7 @@ test('payment validation preserves currency precision and rejects invalid dates,
 });
 
 test('sponsorship contracts preserve issued text, authenticated signatures and private payment records across rollover', async () => {
-  const { owner, applicant, other, save, review, mail, publicEvent } = await setup('sponsor');
+  const { owner, applicant, other, save, review, mail, publicEvent, store } = await setup('sponsor');
   await review('approved');
   await save(owner, draft, 409);
   await save(owner, payment);
@@ -117,10 +118,13 @@ test('sponsorship contracts preserve issued text, authenticated signatures and p
   assert.match(copy.document, /Open Cloud Ltd.*Gold.*CAD 2000.50.*2027-03-12/s);
   await save(applicant, { ...issue, digest }, 403);
   await save(owner, { ...issue, digest, consent: false }, 400);
+  const before = mail.length;
+  const count = (await store.list('PORTAL_DIGEST_PENDING')).length;
   const issued = await save(owner, { ...issue, digest, notify: true });
-  assert.equal(issued.emailSent, true);
-  assert.equal(mail.at(-1).to, 'applicant@example.com');
-  assert.doesNotMatch(mail.at(-1).body, /Private|2000/);
+  assert.equal(mail.length, before);
+  const pending = await store.list('PORTAL_DIGEST_PENDING');
+  assert.equal(pending.length, count + 1);
+  assert.doesNotMatch(JSON.stringify(pending), /Private|2000\.50|applicant@example/);
   await save(owner, { ...payment, amount: '2500' }, 409);
   await save(owner, { ...payment, paid: true });
   await save(applicant, { ...sign, digest, version: issued.version }, 409);

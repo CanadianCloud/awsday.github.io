@@ -1,4 +1,4 @@
-import { button, checkbox, field, form, node, paragraph, value } from './dom.js'
+import { button, field, form, node, paragraph, value } from './dom.js'
 
 function threadItem(entry, manager) {
   const mine = (entry.from === 'committee') === manager
@@ -48,14 +48,12 @@ export function conversation({ record, workspace, manager, api }) {
     }
   }
   const compose = archived ? null : form(async (data, element) => {
-    const notify = data.has('notify')
     try {
-      const result = await api('message', { ...scope, message: value(data, 'message'), notify })
+      const result = await api('message', { ...scope, message: value(data, 'message') })
       element.reset()
       label({ count: result.count, from: manager ? 'committee' : 'applicant' })
       feedback.className = 'helper'
-      feedback.textContent = result.emailSent === false ? 'Message posted. The email notification failed.' :
-        result.emailSent ? 'Message posted and email notification sent.' : 'Message posted.'
+      feedback.textContent = 'Message posted.'
       await load()
     } catch (error) {
       feedback.className = 'error'
@@ -64,7 +62,7 @@ export function conversation({ record, workspace, manager, api }) {
   }, field(manager ? 'Message to applicant' : 'Message to the committee', 'message', {
     type: 'textarea', maxLength: 3500, required: true, rows: 3,
   }),
-  manager ? checkbox('Email a link to this portal', 'notify') : null,
+  manager ? paragraph('The applicant gets up to one update email per day for this event. Your message stays in the portal.', 'helper') : null,
   node('div', { className: 'row' }, button('Send message', { type: 'submit', className: 'button secondary' })))
   const details = node('details', { className: 'editor-options' }, title,
     node('div', { className: 'stack compact' },

@@ -186,7 +186,7 @@ test('a submission cannot commit across a rollover or carry a stale edition into
 });
 
 test('application conversations have two sides, hide contact details and stay isolated across editions', async () => {
-  const { owner, committee, applicant, speaker, sponsor, signIn, mail } = await setup('speaker');
+  const { owner, committee, applicant, speaker, sponsor, signIn, mail, store } = await setup('speaker');
   const other = await signIn('other@example.com');
   const link = 'thread?' + new URLSearchParams({ slug, id: speaker.id });
   const body = { slug, id: speaker.id, message: 'My private question', notify: true };
@@ -197,9 +197,11 @@ test('application conversations have two sides, hide contact details and stay is
   await other('message', body, 403);
   await committee('message', { ...body, id: sponsor.id }, 403);
   await committee('message', { ...body, message: 'A private reply' });
-  assert.equal(mail.length, before + 1);
-  assert.equal(mail.at(-1).to, 'attendee@example.com');
-  assert.doesNotMatch(mail.at(-1).body, /private reply/);
+  assert.equal(mail.length, before, 'Even an old notify flag cannot bypass daily notifications');
+  const pending = await store.list('PORTAL_DIGEST_PENDING');
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].id, speaker.id);
+  assert.doesNotMatch(JSON.stringify(pending), /private reply|private question|attendee@example/);
   const thread = await applicant(link);
   assert.deepEqual(thread.messages.map(row => row.message), [body.message, 'A private reply']);
   assert.doesNotMatch(JSON.stringify(thread), /committee@example/);
@@ -225,6 +227,7 @@ test('a revoked committee member cannot send a pending private message or trigge
   beforeCommit(store, 'THREAD#', () => owner('team', { slug, email: member, action: 'remove' }));
   await committee('message', { slug, id: speaker.id, message: 'Hello!', notify: true }, 409);
   assert.equal(mail.length, before);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
   const path = 'thread?' + new URLSearchParams({ slug, id: speaker.id });
   assert.deepEqual((await owner(path)).messages, []);
   await committee(path, undefined, 403);

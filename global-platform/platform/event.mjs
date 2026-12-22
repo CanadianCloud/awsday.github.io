@@ -45,7 +45,9 @@ export function citySlug(value) {
 // teams out of workspaces created before these names were protected.
 export function newCitySlug(value) {
   const slug = citySlug(value);
-  const reserved = ['auth', 'dev', 'dns', 'ftp', 'help', 'ns1', 'ns2', 'sso', 'support', 'test'];
+  const reserved = ['auth', 'dev', 'dns', 'ftp', 'help', 'ns1', 'ns2', 'sso', 'support', 'test',
+    'events', 'postmaster', 'abuse', 'security', 'info', 'privacy', 'no-reply', 'noreply', 'mailer-daemon',
+    'webmaster', 'hostmaster', 'billing', 'notifications', 'bounces', 'dmarc', 'root'];
   if (reserved.includes(slug) || slug.startsWith('xn--')) throw new Problem(400, 'Choose a different city address.');
   return slug;
 }

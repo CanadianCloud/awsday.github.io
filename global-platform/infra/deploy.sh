@@ -12,6 +12,9 @@ stack="${AWS_DAY_STACK:-awsday-global}"
 # Omit each optional parameter to preserve its previous setting on updates.
 # An explicitly empty provider name removes its client credentials.
 optional_params=()
+if [[ ${AWS_DAY_MAIL_RULE_SET+x} ]]; then
+  optional_params+=("MailRuleSet=$AWS_DAY_MAIL_RULE_SET")
+fi
 if [[ ${AWS_DAY_MASTER_ADMIN_EMAIL+x} ]]; then
   optional_params+=("MasterAdminEmail=$AWS_DAY_MASTER_ADMIN_EMAIL")
 fi
@@ -67,7 +70,7 @@ if [[ -f "$project_dir/package-lock.json" ]]; then
 fi
 (
   cd "$build_dir"
-  npm install --ignore-scripts --omit=dev --no-audit --no-fund @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb @aws-sdk/client-sesv2
+  npm ci --ignore-scripts --omit=dev --no-audit --no-fund
   zip -qr platform.zip platform public node_modules package.json package-lock.json
 )
 digest="$(openssl dgst -sha256 -r "$build_dir/platform.zip" | cut -d ' ' -f 1)"

@@ -128,12 +128,12 @@ function signForm(copy, { manager, save }) {
   consent.querySelector('input').required = true
   return form(data => save({
     action: manager ? 'issueAgreement' : 'signAgreement', digest: copy.digest,
-    signature: value(data, 'signature'), consent: data.has('consent'), notify: data.has('notify'),
+    signature: value(data, 'signature'), consent: data.has('consent'),
   }, manager ? 'Signed and sent to the participant portal.' : 'Signed. You can download a copy below.'),
   field('Type your full name to sign', 'signature', { required: true, maxLength: 160, autocomplete: 'off' }),
   consent,
   paragraph('This copy will include your name, verified email address and signing time. Both parties can download it.', 'helper'),
-  manager ? checkbox('Email the participant a link to their portal', 'notify') : null,
+  manager ? paragraph('The participant will get a portal link in their next daily update. The agreement stays private.', 'helper') : null,
   submit(manager ? 'Sign and send to portal' : 'Sign agreement'))
 }
 

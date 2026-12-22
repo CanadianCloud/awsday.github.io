@@ -14,6 +14,11 @@ Parameters:
   MailIdentity:
     Type: String
     Description: Verified SES domain or sender email identity in this region
+  MailRuleSet:
+    Type: String
+    Default: ''
+    Description: Existing active regional SES receipt rule set. Leave empty to omit inbound mail.
+    AllowedPattern: '[A-Za-z0-9_.-]{0,64}'
   AdminEmails:
     Type: String
   MasterAdminEmail:
@@ -44,6 +49,7 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
 Conditions:
+  ReceiveCityMail: !Not [!Equals [!Ref MailRuleSet, '']]
   CustomDomains: !Not [!Equals [!Ref CertificateArn, '']]
   ServeCa: !Equals [!Ref IncludeCaAlias, 'true']
   GoogleSignIn: !Not [!Equals [!Ref GoogleOAuthSecretName, '']]
@@ -111,8 +117,13 @@ Resources:
                 Action: ses:SendEmail
                 Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${MailIdentity}
                 Condition:
-                  StringEquals:
-                    ses:FromAddress: !Ref MailFrom
+                  StringLike:
+                    ses:FromAddress: [!Ref MailFrom, '*@awsday.org']
+                  StringNotEquals:
+                    ses:FromAddress: 'support@awsday.org'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${MailBucket.Arn}/files/*'
               - Effect: Allow
                 Action:
                   - logs:CreateLogStream
@@ -145,6 +156,7 @@ Resources:
         Variables:
           PLATFORM_TABLE_NAME: !Ref PlatformTable
           PLATFORM_MAIL_FROM: !Ref MailFrom
+          PLATFORM_MAIL_BUCKET: !Ref MailBucket
           PLATFORM_ADMIN_EMAILS: !Ref AdminEmails
           PLATFORM_MASTER_ADMIN_EMAIL: !Ref MasterAdminEmail
           PLATFORM_REVIEW_EMAIL: !Ref ReviewEmail
@@ -167,6 +179,195 @@ Resources:
             - MicrosoftSignIn
             - !Sub '{{resolve:secretsmanager:${MicrosoftOAuthSecretName}:SecretString:clientSecret}}'
             - !Ref AWS::NoValue
+  MailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keep email attachments off the public website and expire the original SMTP envelope after processing.
+        must:
+          - Store authorized attachments under files and transient raw messages under incoming.
+          - Do not grant the website access to raw SMTP messages.
+    Properties:
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireRawMessages
+            Prefix: incoming/
+            Status: Enabled
+            ExpirationInDays: 7
+            NoncurrentVersionExpirationInDays: 1
+          - Id: CancelIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}
+  MailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt MailBucket.Arn, !Sub '${MailBucket.Arn}/*']
+            Condition:
+              Bool: {'aws:SecureTransport': 'false'}
+          - !If
+            - ReceiveCityMail
+            - Effect: Allow
+              Principal: {Service: ses.amazonaws.com}
+              Action: s3:PutObject
+              Resource: !Sub '${MailBucket.Arn}/incoming/*'
+              Condition:
+                StringEquals:
+                  AWS:SourceAccount: !Ref AWS::AccountId
+                  AWS:SourceArn: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${MailRuleSet}:receipt-rule/${AWS::StackName}-cities'
+            - !Ref AWS::NoValue
+  MailWorkerLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-mail
+      RetentionInDays: 30
+  MailFailures:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 604800
+  MailFailurePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref MailFailures]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 'sqs:*'
+            Resource: !GetAtt MailFailures.Arn
+            Condition:
+              Bool: {'aws:SecureTransport': 'false'}
+  MailWorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CityMessages
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt PlatformTable.Arn
+              - Effect: Allow
+                Action: ses:SendEmail
+                Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${MailIdentity}'
+                Condition:
+                  StringLike:
+                    ses:FromAddress: '*@awsday.org'
+                  StringNotEquals:
+                    ses:FromAddress: 'support@awsday.org'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${MailBucket.Arn}/files/*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${MailBucket.Arn}/incoming/*'
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt MailFailures.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt MailWorkerLog.Arn
+  MailWorker:
+    Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Handle SES events separately from HTTP requests and process scheduled mail with a longer timeout.
+        must:
+          - Never expose this worker via the HTTP API or give it login or OAuth secrets.
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-mail
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref ArtifactKey
+      Handler: platform/mail-worker.handler
+      Runtime: nodejs22.x
+      Role: !GetAtt MailWorkerRole.Arn
+      Timeout: 115
+      MemorySize: 768
+      DeadLetterConfig: {TargetArn: !GetAtt MailFailures.Arn}
+      Environment:
+        Variables:
+          PLATFORM_TABLE_NAME: !Ref PlatformTable
+          PLATFORM_MAIL_FROM: !Ref MailFrom
+          PLATFORM_MAIL_BUCKET: !Ref MailBucket
+          PLATFORM_MASTER_ADMIN_EMAIL: !Ref MasterAdminEmail
+  MailTimer:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Id: MailQueue
+          Arn: !GetAtt MailWorker.Arn
+  AllowMailTimer:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MailWorker
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt MailTimer.Arn
+      SourceAccount: !Ref AWS::AccountId
+  AllowMailReceipt:
+    Type: AWS::Lambda::Permission
+    Condition: ReceiveCityMail
+    Properties:
+      FunctionName: !Ref MailWorker
+      Action: lambda:InvokeFunction
+      Principal: ses.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${MailRuleSet}:receipt-rule/${AWS::StackName}-cities'
+  CityMailReceipt:
+    Type: AWS::SES::ReceiptRule
+    Condition: ReceiveCityMail
+    DependsOn: [MailBucketPolicy, AllowMailReceipt]
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Accept forwarded city addresses from Google Workspace without changing the active rule set or the domain MX.
+        must:
+          - Keep support in Google Workspace. Restrict this receipt rule to awsday.org.
+    Properties:
+      RuleSetName: !Ref MailRuleSet
+      Rule:
+        Name: !Sub '${AWS::StackName}-cities'
+        Enabled: true
+        ScanEnabled: true
+        TlsPolicy: Require
+        Recipients: [awsday.org]
+        Actions:
+          - S3Action:
+              BucketName: !Ref MailBucket
+              ObjectKeyPrefix: incoming/
+          - LambdaAction:
+              FunctionArn: !GetAtt MailWorker.Arn
+              InvocationType: Event
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:

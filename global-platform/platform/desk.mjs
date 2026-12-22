@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hash } from './auth.mjs';
 import { citySlug, text, localClock } from './event.mjs';
 import { checkEdition, eventKey, must, permissionsOf } from './editions.mjs';
+import { cityMailAddress } from './mail-address.mjs';
 
 export const conflicted = (row, email) => row.role === 'speaker' &&
   (row.agentEmail === email || !!row.coSpeakers?.some(co => co.email === email && co.acceptedAt));
@@ -36,7 +37,7 @@ const defaults = {
   submitted: 'Your proposal for {event} is in review.',
 };
 
-export function createDesk({ store, getOrganizer, readEdition, now, mailer, portalUrl, review, auth }) {
+export function createDesk({ store, getOrganizer, readEdition, now, mailer, portalUrl, review, auth, digest }) {
   async function sendMail(message, { city, role, kind }) {
     const pk = eventKey(city);
     const at = now().toISOString();
@@ -44,7 +45,7 @@ export function createDesk({ store, getOrganizer, readEdition, now, mailer, port
     const item = { at, to: message.to, subject: message.subject, kind, status: 'pending', version: randomUUID() };
     await store.write({ pk, sk, version: null, item });
     try {
-      await mailer.send(message);
+      await mailer.send({ ...message, from: cityMailAddress(city.slug) || undefined });
       item.status = 'sent';
     } catch (error) {
       item.status = 'failed';
@@ -96,7 +97,10 @@ export function createDesk({ store, getOrganizer, readEdition, now, mailer, port
         [key, text(body.templates?.[key], key + ' message', 3000) || defaults[key]]));
       const item = { templates, alert: text(body.alert, 'alert', 1000), calendar: body.calendar === true, version: randomUUID() };
       must(body.version === null || typeof body.version === 'string', 400, 'Refresh speaker settings.');
-      await store.write(...guards, { pk, sk: 'DESK', version: body.version, item });
+      const previous = await store.get(pk, 'DESK');
+      const notify = item.alert && item.alert !== previous?.alert;
+      await store.write(...guards, { pk, sk: 'DESK', version: body.version, item },
+        ...(notify ? [digest.group(city, 'speaker', 'alert')] : []));
       return { saved: true };
     }
     if (body.action === 'bulk') {

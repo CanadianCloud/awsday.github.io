@@ -5,7 +5,7 @@ import { checkEdition, checkVersion, cityKey, directoryEntry, editionOf, eventKe
 import { speakerUpdate, speakerView, speakerDecision } from './speakers.mjs';
 import { agreementUpdate, agreementView } from './agreements.mjs';
 import { prepareProgram } from './program.mjs';
-import { conflicted, historyWrite, speakerCalendar } from './desk.mjs';
+import { conflicted, historyWrite } from './desk.mjs';
 
 export function showApplication({ pk, sk, notes, score, ...record }, manager, user) {
   const visible = manager && record.email !== user?.email;
@@ -18,7 +18,7 @@ function applicationId(id) {
   return id;
 }
 
-export function createParticipants({ store, getCity, teamMember, getTeam, readEdition, auth, now, portalUrl, sendMail, publicDomain, exports }) {
+export function createParticipants({ store, getCity, teamMember, getTeam, readEdition, auth, now, digest, publicDomain, exports }) {
   async function access(user, body, year = null, imageEdition) {
     const city = await getCity(citySlug(body.slug));
     if (year == null) checkEdition(city, body);
@@ -43,11 +43,12 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     return { city, guards: [...guards, checkVersion(row)], member: user, applicationId: row.id };
   }
 
-  async function commit({ city, user, row: current, guards, saved, publish }, changes) {
+  async function commit({ city, user, row: current, guards, saved, publish, explicitDecision }, changes) {
     const pk = eventKey(city);
     const row = { ...speakerDecision(changes), version: randomUUID(), updatedAt: now().toISOString() };
     must(Buffer.byteLength(JSON.stringify(row)) < 345_000, 413, 'This application is too large. Reduce the amount of text.');
-    const writes = [{ pk, sk: current.sk, version: current.version, item: row }, ...guards];
+    const writes = [{ pk, sk: current.sk, version: current.version, item: row }, ...guards,
+      ...digest.updates(city, current, row, user.email, explicitDecision)];
     if (row.role === 'speaker') writes.push(historyWrite(pk, current, row, user, row.updatedAt));
     if (saved) writes.push(checkVersion(saved));
     if (publish) {
@@ -61,18 +62,6 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     await store.write(...writes);
     if (row.role === 'speaker') await exports.changed({ city, row, previous: current });
     return row;
-  }
-
-  async function notify({ city, row }, reason) {
-    try {
-      await sendMail({
-        to: row.email, subject: 'AWS Day ' + city.name.replace(/[\r\n]/g, ' ') + ' • ' + reason,
-        body: 'There is an update in your ' + row.role + ' portal. Sign in to review it privately.\n\n' + portalUrl(city.slug, row.role),
-      }, { city, role: row.role, kind: reason });
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   async function update(user, body) {
@@ -104,21 +93,7 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     const publish = (row.role === 'speaker' && body.action !== 'rateSpeaker') ||
       (row.role === 'sponsor' && ['sponsorship', 'sponsorProfile'].includes(body.action));
     const updated = await commit({ ...ctx, saved, publish }, changed);
-    const result = showApplication(updated, manager, user);
-    if (manager && body.action === 'scheduleSpeaker' && (await store.get(pk, 'DESK'))?.calendar) {
-      try {
-        await sendMail({
-          to: row.email, subject: 'AWS Day ' + city.name + ' • Your time slot',
-          body: 'Your scheduled session time is in the attached calendar file. Check your portal for changes.\n\n' + portalUrl(city.slug, 'speaker'),
-          calendar: speakerCalendar(updated, saved.event, pk, now()),
-        }, { city, role: 'speaker', kind: 'Calendar' });
-        result.emailSent = true;
-      } catch { result.emailSent = false; }
-    }
-    if (body.notify === true && manager && body.action === 'issueAgreement') {
-      result.emailSent = await notify(ctx, 'Agreement ready for review');
-    }
-    return result;
+    return showApplication(updated, manager, user);
   }
 
   // Fetch conversations only when opened. Avoid returning all private messages
@@ -149,9 +124,9 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
       ...guards, checkVersion(row),
       { ...key, version: previous?.version ?? null, item: { version: randomUUID(), count, from, at } },
       { pk: pk + '#THREAD#' + row.id, sk: String(count).padStart(12, '0'), version: null, item: { message, from, email: user.email, at } },
+      ...(manager ? [digest.application(ctx.city, row)] : []),
     );
-    const emailSent = manager && body.notify === true ? await notify(ctx, 'Private message') : undefined;
-    return { count, emailSent };
+    return { count };
   }
 
   return { access, update, commit, uploadedBy, thread, message };

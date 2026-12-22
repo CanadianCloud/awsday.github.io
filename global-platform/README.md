@@ -14,7 +14,9 @@ See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluatio
 
 ### After applications arrive
 
-Each application has a private conversation with the relevant committee. Applicants can ask questions before a decision. Managers can optionally email a portal link when replying or sending an agreement. The email leaves out private messages, contracts and billing details.
+Each application has a private conversation with the relevant committee. Applicants can ask questions before a decision. Committee replies and participant updates trigger an email with private portal links. Each signed-in participant receives at most one automatic update email per event per calendar day in the event time zone. A person with several roles receives one combined notification. Private messages, contracts and billing details stay in the portal.
+
+The dispatcher groups changes for at least ten minutes. Later changes after a daily notification carry over to the next local day. It checks current membership and event year before sending. An unsuccessful email attempt reserves that day's slot to prevent accidental duplicate delivery and leaves the update queued for the next day. Pending markers expire after seven days. Explicit correspondence, decision letters and full announcements are separate from automatic notifications. Sign-in codes and invitations are immediate.
 
 **Speaker proposals** supports individual ratings and personal notes, a shared score and decision, an abstract-focused view, ranked search and a CSV download. Authors can identify themselves in abstracts. Another committee member must review a committee member’s own proposal. Reserve a room and time before or after acceptance. The server checks the event dates, overlapping rooms and speaker availability, including concurrent bookings. For manually entered agenda items use the room as the track for conflict checks.
 

@@ -9,5 +9,13 @@
   "scripts": {
     "dev": "node platform/preview.mjs",
     "test": "node --test"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1195.0",
+    "@aws-sdk/client-s3": "3.1195.0",
+    "@aws-sdk/client-sesv2": "3.1195.0",
+    "@aws-sdk/lib-dynamodb": "3.1195.0",
+    "html-to-text": "10.0.1",
+    "postal-mime": "4.2.2"
   }
 }

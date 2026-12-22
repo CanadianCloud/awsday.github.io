@@ -18,6 +18,10 @@ import { createLibrary } from './library.mjs';
 import { createExports } from './exports.mjs';
 import { createMeetups } from './meetups.mjs';
 import { createDemo } from './demo.mjs';
+import { createMailbox } from './mailbox.mjs';
+import { createDigests } from './digest.mjs';
+import { cityMailAddress } from './mail-address.mjs';
+import { createMailBucket, createMailFiles } from './mail-files.mjs';
 
 export { createMemoryStore } from './storage.mjs';
 
@@ -95,7 +99,7 @@ function groupPage(value) {
   throw new Problem(400, 'Enter a valid HTTPS URL for your user group.');
 }
 
-export function createService({ store, mailer, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail, federationConfig, now = () => new Date() }) {
+export function createService({ store, mailer, mailObjects, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail, federationConfig, now = () => new Date() }) {
   const reviewer = reviewEmail ? emailAddress(reviewEmail) : '';
   const auth = createAuth({ store, mailer, admins: reviewer ? [...admins, reviewer] : admins, masterAdminEmail, loginSecret, secureCookies });
   if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]+$/i.test(publicDomain)) {
@@ -109,11 +113,20 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     return url.href;
   }
 
+  const digest = createDigests({ store, mailer, now, portalUrl, publicDomain });
   const { getPublicEvent, welcomeWrites, rollover, archiveList, readEdition, saveEvent } =
-    createEditions({ store, getOrganizer, now, legacyCities: LEGACY_CITIES });
+    createEditions({ store, getOrganizer, now, digest, legacyCities: LEGACY_CITIES });
   const github = createGitHubPublishing({ store, getCity, getWorkspace, saveEvent });
   const operations = createOperations({ store, getOrganizer, now });
-  const common = { store, getCity, getOrganizer, getTeam, teamMember, getPublicEvent, readEdition, auth, now, portalUrl, mailer, publicDomain };
+  const common = { store, getCity, getOrganizer, getTeam, teamMember, getPublicEvent, readEdition, auth, now, portalUrl, mailer, publicDomain, digest };
+  const mailFiles = createMailFiles(mailObjects);
+  const mailbox = createMailbox({ ...common, masterAdminEmail, resolveAttachments: mailFiles.resolve,
+    async sendCityMail(message) {
+      const from = must(cityMailAddress(message.slug), 403, 'This mailbox is reserved.');
+      const attachments = await mailFiles.resolve(message, true);
+      return mailer.send({ ...message, from, attachments });
+    },
+  });
   const federation = createFederation({ ...common, config: federationConfig });
   const { sendMail, desk, deskView, decisionMail } = createDesk({ ...common, review });
   const exports = createExports({ ...common, sendMail });
@@ -419,7 +432,8 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     const manages = role => permissions.includes(role);
     const canMessage = role => manages(role) || permissions.includes('communications');
     const ctx = { city, pk, user, member, archived, edition, applicationRows, event };
-    const [submission, assessment, attendee, management, talks, exportSettings, series] = await Promise.all([
+    const address = manages('communications') && cityMailAddress(slug);
+    const [submission, assessment, attendee, management, talks, exportSettings, series, unread] = await Promise.all([
       cfp.workspace({ ...ctx, applicationRows: manages('speaker') ? applicationRows : mine }),
       manages('speaker') || manages('evaluator') ? evaluations.workspace(ctx) : undefined,
       manages('speaker') || manages('website') ? attendees.workspace(ctx) : undefined,
@@ -427,6 +441,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       archived ? [] : library.talks(user),
       manages('speaker') ? exports.workspace(ctx) : undefined,
       manages('website') ? meetups.workspace(ctx) : undefined,
+      address && !archived ? mailbox.unread(user, city) : 0,
     ]);
     if (submission.coSessions?.some(item => item.me?.acceptedAt && !item.withdrawnAt && item.status === 'approved')) approved.add('speaker');
     let visibleEvent = null;
@@ -456,6 +471,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       cfp: { ...submission, talks, alert: management?.alert }, evaluations: assessment, attendee,
       desk: manages('speaker') ? management : undefined, exports: exportSettings, meetups: series,
       permissions, github: canManageTeam && !archived ? connection : undefined,
+      mailbox: address ? { address, unread } : undefined,
       owner: member?.role === 'owner', masterAdmin: user.masterAdmin, canManageTeam,
       ownershipVersion: canManageTeam ? city.version : undefined, team, operations: plan,
       applications: applicationRows.filter(row => (manages(row.role) && !conflicted(row, user.email)) || row.email === user.email)
@@ -528,22 +544,24 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     if (current.role === 'sponsor' && body.status !== 'approved' && current.sponsorship) {
       change.sponsorship = { ...current.sponsorship, listed: false };
     }
-    const row = await participants.commit({ ...ctx, publish: !!saved, saved }, change);
+    const row = await participants.commit({ ...ctx, publish: !!saved, saved, explicitDecision: body.email === true }, change);
     const result = showApplication(row, true, user);
     if (body.email === true && current.status !== row.status) {
       if (row.role === 'speaker') {
         result.emailSent = await decisionMail(city, row);
+        if (!result.emailSent) await store.write(digest.application(city, row));
         return result;
       }
       try {
         await mailer.send({
-          to: row.email,
+          from: cityMailAddress(slug) || undefined, to: row.email,
           subject: `AWS Day ${city.name} application update`,
           body: `Your ${row.role} application for AWS Day ${city.name} is now ${row.status}.\n\nSign in for your application and event information:\n${portalUrl(slug, row.role)}`,
         });
         result.emailSent = true;
       } catch {
         result.emailSent = false;
+        await store.write(digest.application(city, row));
       }
     }
     return result;
@@ -595,7 +613,8 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       row.delivery.sending = batch.length;
       row.reservedUntil = Date.now() + 60_000;
     }
-    await store.write({ pk, sk, version: existing?.version ?? null, item: row }, ...guards);
+    await store.write({ pk, sk, version: existing?.version ?? null, item: row }, ...guards,
+      ...(!existing && !sendEmail ? [digest.group(city, role, 'announcement')] : []));
     if (batch.length) {
       for (let index = 0; index < batch.length; index += 5) {
         const results = await Promise.allSettled(batch.slice(index, index + 5).map(({ email:to }) => sendMail({
@@ -605,6 +624,8 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
         const sent = results.filter(result => result.status === 'fulfilled').length;
         row.delivery.sent += sent;
         row.delivery.failed += results.length - sent;
+        const failed = results.flatMap((r, i) => r.status === 'rejected' ? [batch[index + i].email] : []);
+        if (failed.length) await store.write(digest.group(city, role, 'announcement', failed));
       }
       delete row.delivery.sending;
       const version = row.version;
@@ -665,6 +686,13 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
             return viewResponse(url, await getWorkspace(citySlug(url.searchParams.get('slug')), user, url.searchParams.get('year')));
           }
+          case '/api/mailbox':
+          case '/api/mail-attachment': {
+            const user = must(await auth.session(request), 401, 'Sign in to continue.');
+            const query = Object.fromEntries(url.searchParams);
+            return viewResponse(url, url.pathname === '/api/mailbox'
+              ? await mailbox.view(user, query) : await mailFiles.handle(mailbox, user, query, false));
+          }
           case '/api/thread': {
             const user = must(await auth.session(request), 401, 'Sign in to continue.');
             return json({ data: await participants.thread(user, Object.fromEntries(url.searchParams), url.searchParams.get('year')) });
@@ -674,7 +702,8 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
       }
       must(request.method === 'POST', 405, 'Use GET or POST for this endpoint.');
       must(request.headers.get('origin') === url.origin, 403, 'Open AWS Day directly to make this request.');
-      const body = await readJson(request, ['/api/photo', '/api/cfp'].includes(url.pathname) ? 370_000 : 120_000);
+      const body = await readJson(request, url.pathname === '/api/mail-attachment' ? 2_810_000 :
+        url.pathname === '/api/mailbox' ? 370_000 : ['/api/photo', '/api/cfp'].includes(url.pathname) ? 370_000 : 120_000);
       switch (url.pathname) {
         case '/api/login': return json({ data: await auth.login(body, clientIp) });
         case '/api/federation': {
@@ -715,6 +744,11 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
         case '/api/desk': return json({ data: await desk(user, body, participants) });
         case '/api/library': return json({ data: await library.update(user, body) });
         case '/api/message': return json({ data: await participants.message(user, body) });
+        case '/api/mailbox': return json({ data: await mailbox.act(user, body) });
+        case '/api/mail-attachment': {
+          await auth.takeLimit('mail-file', user.email, 80);
+          return json({ data: await mailFiles.handle(mailbox, user, body, true) });
+        }
         case '/api/operations': return json({ data: await operations.update(user, body) });
         case '/api/announcement': return json({ data: await announce(user, body) });
         default: throw new Problem(404, 'This endpoint was not found.');
@@ -727,7 +761,7 @@ export function createService({ store, mailer, admins = [], masterAdminEmail, lo
     }
   }
 
-  return { handle, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto,
+  return { handle, mailbox, digest, mailFiles, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto,
     attendeeRoute: attendees.route, meetups: meetups.publicList };
 }
 
@@ -735,8 +769,9 @@ export async function createAwsService(env = process.env) {
   const table = env.PLATFORM_TABLE_NAME;
   const fromEmail = emailAddress(env.PLATFORM_MAIL_FROM);
   if (!table) throw new Error('PLATFORM_TABLE_NAME is required.');
-  const [store, mailer] = await Promise.all([createDynamoStore(table), createSesMailer(fromEmail)]);
+  const [store, mailer, mailObjects] = await Promise.all([createDynamoStore(table), createSesMailer(fromEmail),
+    createMailBucket(env.PLATFORM_MAIL_BUCKET)]);
   const admins = (env.PLATFORM_ADMIN_EMAILS ?? '').split(',').map((value) => value.trim()).filter(Boolean);
-  return createService({ store, mailer, admins, loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN,
+  return createService({ store, mailer, mailObjects, admins, loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN,
     reviewEmail: env.PLATFORM_REVIEW_EMAIL, masterAdminEmail: env.PLATFORM_MASTER_ADMIN_EMAIL });
 }

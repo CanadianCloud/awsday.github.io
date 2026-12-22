@@ -15,9 +15,10 @@ const proposal = { slug, role: 'speaker', name: 'Miriam', title: 'Build a team',
 async function fixture() {
   const store = createMemoryStore();
   const mail = [];
+  let clock = Date.parse('2028-03-02T10:00:00Z');
   const service = createService({ store, mailer: { async send(m) { mail.push(m); } },
     loginSecret: 'integration-test-key-with-thirty-two-characters',
-    now: () => new Date('2028-03-02T10:00:00Z') });
+    now: () => new Date(clock) });
   function client() {
     let cookie;
     return async function request(path, body, expected = 200) {
@@ -42,11 +43,11 @@ async function fixture() {
     return api;
   }
   const owner = await login('owner@example.org');
-  const speaker = await login('miriam@example.org');
+  const speaker = await login('miriam@attendee.awstest');
   await service.registerApprovedCity({ id: 'ottawa-2028', cityName: event.title, citySlug: slug,
     email: 'owner@example.org', createdAt: new Date().toISOString() });
   await owner('event', { slug, event });
-  return { store, owner, speaker, guest: client(), login, service, mail };
+  return { store, owner, speaker, guest: client(), login, service, mail, advance: ms => { clock += ms; } };
 }
 
 const workspace = 'workspace?slug=' + slug;
@@ -121,14 +122,17 @@ test('bulk waitlist decisions, template substitution, private notes, spam releas
 });
 
 test('live room links, public edits, calendar attachments and change tracking share one program', async () => {
-  const { owner, speaker, service, mail } = await fixture();
+  const { owner, speaker, service, mail, advance } = await fixture();
   await owner('event',{slug,event:{...event,rooms:[{name:'Stage',streamUrl:'https://example.com/stream'}]}});
   await owner('desk',{slug,action:'preferences',calendar:true,version:null});
   const { id }=await speaker('apply',proposal);
   const accepted=await owner('review',{slug,id,status:'approved'});
   const profile=await speaker('participant',{slug,id,version:accepted.version,...confirm});
   const scheduled=await owner('participant',{slug,id,version:profile.version,action:'scheduleSpeaker',date:event.startDate,start:'10:00',end:'10:45',room:'Stage',color:'#ff8000',recordingUrl:'https://example.org/replay'});
-  assert.equal(scheduled.emailSent,true);
+  assert.equal(scheduled.emailSent,undefined);
+  assert.equal((await service.digest.flush()).sent,0);
+  advance(10 * 60_000);
+  assert.equal((await service.digest.flush()).sent,1);
   assert.match(mail.at(-1).calendar,/DTSTART:20280803T140000Z/);
   await manage(owner,scheduled,{action:'content',...proposal,title:'Better title',name:'Miriam',bio:'Updated biography'});
   const route=createHttpHandler({service});
@@ -138,7 +142,7 @@ test('live room links, public edits, calendar attachments and change tracking sh
   assert.equal(program.sessions[0].color,'#ff8000');
   assert.equal(program.sessions[0].streamUrl,'https://example.com/stream');
   assert.equal(program.sessions[0].recordingUrl,'https://example.org/replay');
-  assert.doesNotMatch(JSON.stringify(program),/miriam@example|Internal review/);
+  assert.doesNotMatch(JSON.stringify(program),/miriam@attendee|Internal review/);
   const page=await (await get('')).text();
   assert.match(page,/Open attendee schedule/);
   assert.match(page,/Updated biography/);

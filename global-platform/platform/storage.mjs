@@ -1,3 +1,6 @@
+import { mailCity } from './mail-address.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+
 export class WriteConflict extends Error {}
 export class TransactionInProgress extends WriteConflict {}
 
@@ -107,23 +110,59 @@ export async function createDynamoStore(tableName) {
   };
 }
 
+export function sesMessage(fromEmail, { from, to, subject, body, calendar, csv, attachments, inReplyTo, references }) {
+  if (from && !mailCity(from)) throw new Error('Invalid city sender.');
+  const ids = [...new Set([...(references ?? []), inReplyTo])]
+    .filter(id => typeof id === 'string' && /^[^\s<>\x00-\x1f\x7f]{1,230}@[^\s<>\x00-\x1f\x7f]{1,62}$/.test(id))
+    .slice(-3);
+  const headers = [];
+  if (inReplyTo && ids.includes(inReplyTo)) headers.push({ Name: 'In-Reply-To', Value: '<' + inReplyTo + '>' });
+  if (ids.length) headers.push({ Name: 'References', Value: ids.map(id => '<' + id + '>').join(' ') });
+  return {
+    FromEmailAddress: from || fromEmail,
+    ...(from ? { ReplyToAddresses: [from] } : {}),
+    Destination: { ToAddresses: [to] },
+    Content: { Simple: {
+      Subject: { Data: subject.replace(/[\r\n]+/g, ' '), Charset: 'UTF-8' },
+      Body: { Text: { Data: body, Charset: 'UTF-8' } },
+      ...(headers.length ? { Headers: headers } : {}),
+      ...(calendar ? { Attachments: [{ RawContent: Buffer.from(calendar), FileName: 'aws-day.ics',
+        ContentType: 'text/calendar; charset=UTF-8; method=PUBLISH', ContentTransferEncoding: 'BASE64' }] } : {}),
+      ...(csv ? { Attachments: [{ RawContent: Buffer.from(csv.data), FileName: csv.name,
+        ContentType: 'text/csv; charset=UTF-8', ContentTransferEncoding: 'BASE64' }] } : {}),
+      ...(attachments?.length ? { Attachments: attachments.map(file => ({
+        RawContent: file.bytes, FileName: file.name, ContentType: file.type,
+        ContentDisposition: 'ATTACHMENT', ContentTransferEncoding: 'BASE64',
+      })) } : {}),
+    } },
+  };
+}
+
 export async function createSesMailer(fromEmail) {
   const { SESv2Client, SendEmailCommand } = await import('@aws-sdk/client-sesv2');
-  const client = new SESv2Client({ maxAttempts: 2 });
+  // SES SendEmail has no idempotency token. A timeout must not silently resend a message.
+  const client = new SESv2Client({ maxAttempts: 1 });
+  // Pace city traffic below the regional sending quota, leaving capacity for
+  // sign-in codes. Only retry explicit throttles, never ambiguous timeouts.
+  let availableAt = 0;
   return {
-    async send({ to, subject, body, calendar, csv }) {
-      await client.send(new SendEmailCommand({
-        FromEmailAddress: fromEmail,
-        Destination: { ToAddresses: [to] },
-        Content: { Simple: {
-          Subject: { Data: subject, Charset: 'UTF-8' },
-          Body: { Text: { Data: body, Charset: 'UTF-8' } },
-          ...(calendar ? { Attachments: [{ RawContent: Buffer.from(calendar), FileName: 'aws-day.ics',
-            ContentType: 'text/calendar; charset=UTF-8; method=PUBLISH', ContentTransferEncoding: 'BASE64' }] } : {}),
-          ...(csv ? { Attachments: [{ RawContent: Buffer.from(csv.data), FileName: csv.name,
-            ContentType: 'text/csv; charset=UTF-8', ContentTransferEncoding: 'BASE64' }] } : {}),
-        } },
-      }), { abortSignal: AbortSignal.timeout(2800) });
+    async send(message) {
+      const payload = sesMessage(fromEmail, message);
+      if (message.from) {
+        const start = Math.max(Date.now(), availableAt);
+        availableAt = start + 125;
+        if (start > Date.now()) await delay(start - Date.now());
+      }
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const response = await client.send(new SendEmailCommand(payload),
+            { abortSignal: AbortSignal.timeout(message.attachments?.length ? 10000 : 4500) });
+          return { messageId: response.MessageId + '@' + await client.config.region() + '.amazonses.com' };
+        } catch (error) {
+          if (attempt >= 2 || error.$metadata?.httpStatusCode !== 429) throw error;
+          await delay(1000 * (attempt + 1));
+        }
+      }
     },
   };
 }

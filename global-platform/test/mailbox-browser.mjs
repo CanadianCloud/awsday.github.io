@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { createHttpHandler } from '../platform/http.mjs';
+import { createMemoryStore, createService } from '../platform/service.mjs';
+
+const playwright = process.env.AWS_DAY_PLAYWRIGHT_MODULE;
+
+test('committee mailbox handles incoming mail, replies, saved messages and private portal conversations', {
+  skip: !playwright && !process.env.AWS_DAY_BROWSER_TEST, timeout: 90_000,
+}, async t => {
+  const { chromium } = await import(playwright ? pathToFileURL(playwright).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Toronto' });
+  page.setDefaultTimeout(7_000);
+  const origin = 'https://awsday.org';
+  const slug = 'ottawa';
+  const owner = 'owner@example.com';
+  const helper = 'helper@example.com';
+  const volunteer = 'volunteer@example.com';
+  const guest = 'guest@example.com';
+  const out = [];
+  const service = createService({
+    store: createMemoryStore(), loginSecret: 'mailbox-browser-test-only-login-secret',
+    mailer: { async send(item) {
+      out.push(item);
+      return { messageId: 'message-' + out.length + '@example.com' };
+    } },
+  });
+  await service.registerApprovedCity({
+    id: 'event-ottawa', citySlug: slug, cityName: 'Ottawa', email: owner, createdAt: new Date().toISOString(),
+  });
+  const route = createHttpHandler({ service });
+  async function login(email) {
+    let cookie;
+    async function post(path, payload) {
+      const response = await service.handle(new Request(origin + '/api/' + path, {
+        method: 'POST', body: JSON.stringify(payload),
+        headers: { origin, 'content-type': 'application/json', ...(cookie && { cookie }) },
+      }), { clientIp: '127.0.0.1' });
+      cookie = response.headers.get('set-cookie')?.split(';')[0] || cookie;
+      const { data, error } = await response.json();
+      assert.equal(response.status, 200, error || path);
+      return data;
+    }
+    await post('login', { email });
+    await post('verify', { email, code: out.at(-1).body.match(/\b\d{8}\b/)[0] });
+    return { cookie, post };
+  }
+  const organizer = await login(owner);
+  await organizer.post('team', { slug, email: helper, action: 'add', permissions: ['communications'] });
+  await organizer.post('event', { slug, event: {
+    title: 'AWS Day Ottawa', published: true, timezone: 'America/Toronto', applicationOpen: { volunteer: true },
+  } });
+  const applicant = await login(volunteer);
+  const { id } = await applicant.post('apply', { slug, role: 'volunteer', name: 'Jordan', details: 'Registration team' });
+  await organizer.post('review', { slug, id, status: 'approved' });
+  await applicant.post('message', { slug, id, message: 'When does registration open?' });
+  await service.mailbox.receive({
+    slug, messageId: 'arrival@example.com', subject: 'Arrival details', from: guest,
+    body: 'Can I arrive at 8? <b>Thanks!</b>',
+  });
+  const errors = [];
+  const attempts = [];
+  let failLoad = true;
+  let loseResponse = true;
+  page.on('pageerror', error => errors.push(error.message));
+  // No requests leave the local test. A lost response after a successful
+  // send must preserve the form and reuse its original idempotency key.
+  await page.route('**/*', async intercepted => {
+    const incoming = intercepted.request();
+    const url = new URL(incoming.url());
+    if (url.origin !== origin) return intercepted.abort();
+    const mail = url.pathname === '/api/mailbox';
+    if (mail && failLoad && incoming.method() === 'GET') {
+      failLoad = false;
+      return intercepted.fulfill({ status: 503, json: { error: 'Test inbox unavailable' } });
+    }
+    const response = await route(new Request(url, {
+      method: incoming.method(), headers: { ...await incoming.allHeaders(), cookie: organizer.cookie },
+      body: incoming.postDataBuffer() || undefined,
+    }), { clientIp: '127.0.0.1' });
+    if (response.status >= 400) errors.push([response.status, url.pathname, await response.clone().text()]);
+    if (mail && incoming.method() === 'POST' && incoming.postDataJSON().action === 'send') {
+      attempts.push(incoming.postDataJSON());
+      if (loseResponse) {
+        loseResponse = false;
+        return intercepted.fulfill({ status: 503, json: { error: 'Test lost response' } });
+      }
+    }
+    return intercepted.fulfill({
+      status: response.status, headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()),
+    });
+  });
+
+  const panel = page.locator('.mailbox');
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  const folder = name => panel.getByRole('navigation').getByRole('button', { name }).click();
+  const entry = text => panel.locator('.mail-entry').filter({ hasText: text });
+  async function fits(width) {
+    await page.setViewportSize({ width, height: 850 });
+    assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'fits at ' + width);
+  }
+
+  await page.goto(origin + '/organize/?city=' + slug);
+  await page.getByRole('button', { name: /^Communications \(1\)$/ }).click();
+  await panel.getByText('Test inbox unavailable').waitFor();
+  await click('Try again');
+  await panel.getByText(slug + '@awsday.org').waitFor();
+  await entry('Arrival details').getByText('Unread').waitFor();
+  await fits(320);
+  await fits(1280);
+  await entry('Arrival details').click();
+  await panel.getByText('Can I arrive at 8? <b>Thanks!</b>', { exact: true }).waitFor();
+  assert.equal(await panel.locator('.mail-thread b').count(), 0);
+  await page.getByRole('button', { name: 'Communications', exact: true }).waitFor();
+  await panel.getByLabel('Assigned to').selectOption(helper);
+  await click('Save assignment');
+  await panel.getByText('Conversation assigned.').waitFor();
+  await click('Reply');
+  assert.equal(await panel.locator('[name=to]').inputValue(), guest);
+  await panel.locator('[name=body]').fill('Yes, meet us at the west entrance.');
+  const [leaving] = await Promise.all([
+    page.waitForEvent('dialog').then(async dialog => {
+      const prompt = dialog.message();
+      await dialog.dismiss();
+      return prompt;
+    }),
+    page.getByRole('button', { name: 'Event website', exact: true }).click(),
+  ]);
+  assert.match(leaving, /unsaved changes/);
+  assert.equal(await panel.locator('[name=body]').inputValue(), 'Yes, meet us at the west entrance.');
+  await service.mailbox.receive({
+    slug, messageId: 'follow-up@example.com', inReplyTo: 'arrival@example.com', subject: 'Re: Arrival details',
+    from: guest, body: 'Can I use the west entrance?',
+  });
+  await click('Review latest messages');
+  await panel.getByText('Can I use the west entrance?').waitFor();
+  await click('Reply to this version');
+  await click('Send email');
+  await panel.getByText('Test lost response').waitFor();
+  assert.equal(await panel.locator('[name=body]').inputValue(), 'Yes, meet us at the west entrance.');
+  await click('Send email');
+  await folder('Inbox');
+  await entry('Arrival details').getByText('Replied').waitFor();
+  assert.equal(out.filter(item => item.to === guest).length, 1);
+  assert.equal(out.find(item => item.to === guest).inReplyTo, 'follow-up@example.com');
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.ok(attempts[0].requestId && attempts[0].replyVersion);
+  await entry('Arrival details').click();
+  await click('Archive');
+  await folder('Archive');
+  await entry('Arrival details').click();
+  await click('Move to trash');
+  await folder('Trash');
+  await entry('Arrival details').click();
+  await click('Restore');
+  await folder('Inbox');
+  await entry('Arrival details').waitFor();
+
+  await folder('Portal');
+  await entry('Jordan').click();
+  await panel.getByText('When does registration open?').waitFor();
+  await panel.getByLabel('Message to applicant').fill('Registration opens at nine.');
+  await click('Send message');
+  await panel.getByText('Message posted.').waitFor();
+  await panel.getByText('Replied', { exact: true }).waitFor();
+  await click('Portal');
+  await entry('Jordan').getByText('Replied').waitFor();
+
+  await click('Templates & signature');
+  await panel.getByLabel('Shared signature').fill('Ottawa committee');
+  await click('Add template');
+  await panel.getByLabel('Template name').fill('Briefing');
+  await panel.locator('[name=subject]').fill('Volunteer briefing');
+  await panel.locator('[name=body]').fill('Please check the shift roster.');
+  await click('Save settings');
+  await panel.getByText('Mailbox settings saved.').waitFor();
+  await click('Compose');
+  await panel.getByText('Select event contacts').click();
+  await panel.getByLabel(/Jordan/).check();
+  await panel.getByLabel('Volunteers', { exact: true }).check();
+  await panel.getByLabel('Use a template').selectOption({ label: 'Briefing' });
+  await panel.locator('[type=file]').setInputFiles({
+    name: 'briefing.txt', mimeType: 'text/plain', buffer: Buffer.from('West entrance'),
+  });
+  await fits(320);
+  await click('Save draft');
+  await entry('Volunteer briefing').click();
+  assert.equal(await panel.locator('[name=to]').inputValue(), volunteer);
+  await panel.getByText(/briefing.txt/).waitFor();
+  await panel.getByLabel('Delivery').selectOption('later');
+  const future = await page.evaluate(() => {
+    const date = new Date(Date.now() + 86400000);
+    return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  });
+  await panel.getByLabel('Send on').fill(future);
+  await fits(320);
+  page.on('dialog', dialog => dialog.accept());
+  await click('Schedule email');
+  await entry('Volunteer briefing').click();
+  await click('Cancel schedule');
+  await entry('Volunteer briefing').click();
+  await click('Send email');
+  await folder('Sent');
+  await entry('Volunteer briefing').click();
+  await panel.getByText(/Please check the shift roster.+Ottawa committee/s).waitFor();
+  const downloaded = page.waitForEvent('download');
+  await panel.getByRole('button', { name: /briefing.txt/ }).click();
+  assert.equal((await downloaded).suggestedFilename(), 'briefing.txt');
+  const sent = out.filter(item => item.subject === 'Volunteer briefing');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, volunteer);
+  assert.equal(sent[0].from, 'ottawa@awsday.org');
+  assert.deepEqual(errors, []);
+});
