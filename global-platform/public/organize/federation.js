@@ -30,8 +30,14 @@ export function federationPanel({ me, api, action, notify }) {
       if (!state.providers.length) return
       const choices = state.providers.map(provider => {
         const label = (!me ? 'Sign in with ' : provider.linked ? 'Disconnect ' : 'Connect ') + provider.name
-        return button(label, {
-          className: 'button quiet', disabled: !!me && !state.verified,
+        // Use Google's pre-approved web button for sign-in only. Account management
+        // must still say Connect or Disconnect so users know which action they take.
+        const googleSignIn = !me && provider.id === 'google'
+        const content = googleSignIn
+          ? node('img', { src: '/organize/google-sign-in.png', alt: label, width: 216, height: 48 })
+          : label
+        return button(content, {
+          className: googleSignIn ? 'google-sign-in' : 'button quiet', disabled: !!me && !state.verified,
           onclick() { choose(provider) },
         })
       })
@@ -43,7 +49,7 @@ export function federationPanel({ me, api, action, notify }) {
       container.hidden = false
       container.replaceChildren()
       if (me) container.append(node('h3', {}, 'Connected accounts'))
-      container.append(node('div', { className: 'row' }, choices), paragraph(help, 'helper'))
+      container.append(node('div', { className: me ? 'row' : 'row sign-in-options' }, choices), paragraph(help, 'helper'))
       if (outcome === 'failed') notify('We could not complete sign-in. Use your email code to check connected accounts.', true)
       if (outcome === 'linked' && me && state.providers.some(provider => provider.linked)) {
         notify('Account connected. You can use it the next time you sign in.')

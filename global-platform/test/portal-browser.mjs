@@ -70,6 +70,42 @@ async function signIn(page, email) {
   await page.getByRole('button', { name: 'Sign out' }).waitFor();
 }
 
+test('Google sign-in uses the official button and keeps the login action on phone and desktop', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 35_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const page = await makePage(browser);
+  const providers = [{ id: 'google', name: 'Google' }, { id: 'microsoft', name: 'Microsoft' }];
+  const attempts = [];
+  await page.route(origin + '/api/federation', intercepted => {
+    const request = intercepted.request();
+    if (request.method() === 'POST') {
+      attempts.push(request.postDataJSON());
+      return intercepted.fulfill({ json: { data: { url: '/organize/?federation=failed' } } });
+    }
+    return intercepted.fulfill({ json: { data: { providers } } });
+  });
+  await page.goto(origin + '/organize/');
+  const google = page.getByRole('button', { name: 'Sign in with Google', exact: true });
+  const microsoft = page.getByRole('button', { name: 'Sign in with Microsoft', exact: true });
+  const image = google.locator('img');
+  await image.evaluate(img => img.decode());
+  assert.equal(await image.getAttribute('src'), '/organize/google-sign-in.png');
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    const g = await image.boundingBox();
+    const m = await microsoft.boundingBox();
+    assert.ok(g.x >= 0 && g.x + g.width <= width);
+    assert.ok(Math.abs(g.width / g.height - 4.5) < .01);
+    assert.ok(g.width >= m.width && g.height >= m.height);
+  }
+  await google.click();
+  await page.getByText(/We could not complete sign-in/).waitFor();
+  assert.deepEqual(attempts, [{ provider: 'google', action: 'login' }]);
+});
+
 test('browser workflow from city request to participant access and published speaker schedule', {
   skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST,
   timeout: 90_000,

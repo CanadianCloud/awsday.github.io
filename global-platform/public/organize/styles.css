@@ -80,6 +80,11 @@ a { color: inherit; text-underline-offset: .22em; }
 .button.secondary:hover { background: #e2eed4; }
 .button.quiet { color: var(--green); background: transparent; border-color: #c5d3c3; }
 .button.quiet:hover { background: var(--green-soft); }
+.sign-in-options > button { width: min(100%, 13.5rem); min-height: 3rem; }
+.sign-in-options .button { padding-inline: .5rem; font-weight: 650; }
+.google-sign-in { display: grid; place-items: center; padding: 0; background: transparent; border: 0; border-radius: 50rem; }
+.google-sign-in img { display: block; width: 100%; height: auto; }
+.google-sign-in:hover { box-shadow: 0 1px 5px #0003; }
 .button.danger { background: #ffebe4; color: var(--red); border-color: #efd2c8; }
 .button.danger:hover { background: #f9dcd1; }
 .button:disabled { cursor: progress; opacity: .65; }
