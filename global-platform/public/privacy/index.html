@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#104633">
+  <meta name="theme-color" content="#073b29">
   <title>Privacy policy | AWS Day</title>
   <meta name="description" content="How AWS Day handles sign-in, event applications and attendee feedback, and how to disconnect accounts or request deletion.">
   <link rel="canonical" href="https://awsday.org/privacy/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/organize/styles.css">
 </head>
 <body>
@@ -14,8 +16,10 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/" aria-label="AWS Day home">
-        <span class="brand-mark" aria-hidden="true">☁</span>
-        <span>AWS Day</span>
+        <svg class="brand-mark" viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+          <path d="M14 36a9 9 0 0 1-1.3-17.9 12 12 0 0 1 23.6-3.2A10.6 10.6 0 0 1 35.5 36Z"/>
+        </svg>
+        <span>AWS <strong>Day</strong></span>
       </a>
       <nav aria-label="Main navigation">
         <a href="/organize/">Portal home</a>
@@ -30,7 +34,7 @@
         <p class="lead">AWS Day is an independent community project. This policy covers awsday.org, its city sites and the event portal.</p>
       </div>
     </div>
-    <div class="container main-inner layout">
+    <div class="container main-inner layout privacy" id="topics">
       <aside class="panel nav-panel">
         <p class="nav-year">On this page</p>
         <nav aria-label="Privacy topics">
@@ -69,6 +73,7 @@
           <p>Sign in with a fresh email code on the <a href="/organize/">portal home page</a>. Under <strong>Connected accounts</strong>, choose <strong>Disconnect Google</strong> or <strong>Disconnect Microsoft</strong>. This removes that link and ends sessions using it. Your AWS Day account and event records remain.</p>
           <p>You can unpublish your <a href="/organize/?library=1">speaker directory profile</a>. To ask about access, correction or deletion of your account, provider data or event records, email <a href="mailto:info@awsday.ca">info@awsday.ca</a>. Include the city and event year if relevant. Keep passwords and sign-in codes private.</p>
         </section>
+        <a href="#topics">Back to topics</a>
       </article>
     </div>
   </main>

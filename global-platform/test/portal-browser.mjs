@@ -70,6 +70,79 @@ async function signIn(page, email) {
   await page.getByRole('button', { name: 'Sign out' }).waitFor();
 }
 
+test('homepage navigation, featured city links and search work with the published directory', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 30_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const page = await makePage(browser, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  await page.route(origin + '/api/cities', request => request.fulfill({ json: { data: [
+    { slug: 'toronto', name: 'Toronto', country: 'Canada' },
+    { slug: 'sao-paulo', name: 'São Paulo', country: 'Brazil' },
+    { slug: 'bad/slug', name: 'Invalid city' },
+  ] } }));
+  await page.goto(origin);
+  const menu = page.getByRole('button', { name: 'Menu' });
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await menu.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.ok(await nav.getByText('Organizer tools').evaluate(link => link === document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.equal(await nav.isVisible(), false);
+  assert.ok(await menu.evaluate(button => button === document.activeElement));
+  await page.getByRole('button', { name: 'Next city' }).click();
+  const featured = page.getByRole('group', { name: 'Featured cities' }).getByRole('link');
+  assert.equal(await featured.innerText(), 'Toronto, Canada');
+  assert.equal(await featured.getAttribute('href'), 'https://toronto.awsday.org/');
+  await page.getByRole('button', { name: 'Previous city' }).click();
+  assert.equal(await featured.getAttribute('href'), 'https://vancouver.awsday.ca/');
+
+  await menu.click();
+  await nav.getByText('Explore cities').click();
+  await page.waitForURL(origin + '/#cities');
+  assert.equal(await nav.isVisible(), false);
+  const search = page.getByRole('searchbox');
+  const cards = page.locator('#city-directory').getByRole('link');
+  assert.equal(await cards.count(), 4);
+  await search.fill('sao paulo');
+  assert.equal(await cards.getAttribute('href'), 'https://sao-paulo.awsday.org/');
+  await search.fill('CANADA');
+  assert.equal(await cards.count(), 3);
+  await search.fill('Atlantis');
+  assert.equal(await cards.count(), 0);
+  assert.match(await page.getByRole('status').innerText(), /No city sites/);
+  await search.fill('');
+  assert.equal(await cards.count(), 4);
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('homepage keeps links available without JavaScript or the directory service', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 30_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  for (const javaScriptEnabled of [false, true]) {
+    const page = await makePage(browser, { javaScriptEnabled, viewport: { width: 360, height: 800 } });
+    await page.route(origin + '/api/cities', request => request.abort());
+    await page.goto(origin);
+    const links = page.locator('#city-directory').getByRole('link');
+    assert.equal(await links.count(), 3);
+    for (const link of await links.all()) assert.match(await link.getAttribute('href'), /\.awsday\.ca\/$/);
+    assert.ok(await page.getByRole('link', { name: 'Request a city site' }).first().isVisible());
+    assert.equal(await page.getByRole('button', { name: 'Next city' }).isVisible(), javaScriptEnabled);
+    if (javaScriptEnabled) await page.getByRole('button', { name: 'Menu' }).click();
+    assert.ok(await page.getByRole('link', { name: 'Organizer tools' }).isVisible());
+    await page.close();
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('Google sign-in uses the official button and keeps the login action on phone and desktop', {
   skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 35_000,
 }, async t => {

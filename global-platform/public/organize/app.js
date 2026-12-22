@@ -233,7 +233,7 @@ function loginForm() {
         content.querySelector('[name=code]')?.focus()
       })
     },
-    field('Email address', 'email', { type: 'email', required: true, autocomplete: 'email', maxLength: 254 }),
+    field('Email address', 'email', { type: 'email', required: true, autocomplete: 'email', placeholder: 'you@example.com', maxLength: 254 }),
     node('div', { className: 'row' }, button('Send sign-in code', { type: 'submit' }))),
     passwordLogin(toolsFor()),
     federationPanel({ ...toolsFor(), api: loginApi }),
@@ -324,6 +324,26 @@ function requestList(requests = []) {
     ))) : null
 }
 
+function portalGuide(requesting) {
+  const guide = requesting
+    ? panel('How to get your city site',
+      node('ol', { className: 'request-steps', role: 'list' },
+        node('li', {}, node('strong', {}, 'Choose your address'), paragraph('After signing in, pick a name like your-city.awsday.org.')),
+        node('li', {}, node('strong', {}, 'Share your group link'), paragraph('Include your AWS User Group URL and a short note on how we can verify your role.')),
+        node('li', {}, node('strong', {}, 'Open your workspace'), paragraph('Once approved, you’ll receive an email with links to your site and workspace.')),
+      ))
+    : panel('Organizing a Community Day?',
+      paragraph('Request a website for your city and a workspace for your team. You’ll get access once your request is approved.'),
+      node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button secondary')))
+  return node('aside', { className: 'stack portal-guide' },
+    guide,
+    panel('Speaking at a Community Day',
+      paragraph('Sign in to manage your talks and find open calls.'),
+      link('Explore the speaker directory', '/organize/?directory=1')),
+    state.cities.length ? panel('Find your city', cityList(state.cities, false)) : null,
+  )
+}
+
 function globalView() {
   if (requestedPage === 'directory') {
     labelAndHeading('AWS Community Day', 'Speaker directory')
@@ -333,19 +353,12 @@ function globalView() {
   const administering = requestedPage === 'admin'
   if (!state.me) {
     labelAndHeading('AWS Day', requesting ? 'Bring Community Day to your city' : administering ? 'Review city requests' : 'Community Day portal',
-      requesting ? 'Sign in with your email to request a city address. You can manage the entire site here, without a GitHub account.'
+      requesting ? 'Sign in to request your city address. You can manage your entire site here without a GitHub account.'
         : administering ? 'Sign in as a platform administrator to review city requests.'
           : 'Work on your event, submit a session, or find information your organizers have shared.')
     return node('div', { className: 'login-layout' },
       loginForm(),
-      administering ? null : node('div', { className: 'stack' },
-        panel('Speaking at a Community Day', link('Explore the speaker directory', '/organize/?directory=1'),
-          paragraph('Sign in to manage your talks and find open calls.', 'subtle')),
-        state.cities.length
-        ? panel('Find your city', cityList(state.cities, false))
-        : panel('Organizing a Community Day?', paragraph('Your city website and event tools are available once your city request is approved.', 'subtle'),
-          requesting ? null : node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button secondary'))),
-      ),
+      administering ? null : portalGuide(requesting),
     )
   }
   const master = state.me.masterAdmin

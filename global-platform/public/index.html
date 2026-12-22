@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#093b2b">
+  <meta name="theme-color" content="#073b29">
   <title>AWS Day | Bring AWS Community Day to your city</title>
   <meta name="description" content="Give your AWS Community Day its own city website and manage volunteers, sponsors and speakers in one place. Built by community organizers for community organizers.">
   <link rel="canonical" href="https://awsday.org/">
@@ -21,24 +21,35 @@
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true">
     <symbol id="cloud" viewBox="0 0 48 48"><path d="M14 36a9 9 0 0 1-1.3-17.9 12 12 0 0 1 23.6-3.2A10.6 10.6 0 0 1 35.5 36Z"/></symbol>
     <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
-    <symbol id="site" viewBox="0 0 32 32"><rect x="4" y="6" width="24" height="20" rx="4"/><path d="M4 12h24M9 9h.1m3.9 0h.1M10 17h12m-12 4h8"/></symbol>
-    <symbol id="people" viewBox="0 0 32 32"><path d="M5 27v-2a6 6 0 0 1 6-6h5a6 6 0 0 1 6 6v2m1-8a6 6 0 0 1 4 5v3M22 6a4 4 0 0 1 0 8"/><circle cx="13.5" cy="11" r="4.5"/></symbol>
-    <symbol id="sponsors" viewBox="0 0 32 32"><path d="m16 5 3.4 6.9 7.6 1.1-5.5 5.3 1.3 7.6-6.8-3.6-6.8 3.6 1.3-7.6L5 13l7.6-1.1L16 5Z"/></symbol>
-    <symbol id="microphone" viewBox="0 0 32 32"><rect x="12" y="4" width="8" height="15" rx="4"/><path d="M8 15v2a8 8 0 0 0 16 0v-2m-8 10v4m-5 0h10"/></symbol>
-    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="visit" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
     <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+    <clipPath id="shore" clipPathUnits="objectBoundingBox">
+      <path d="M.17 0H1V1H.17C.035 .66 .31 .44 .17 0Z"/>
+    </clipPath>
   </svg>
-  <header class="site-header">
+  <header class="site-header" id="top">
     <div class="shell header-inner">
       <a class="brand" href="/" aria-label="AWS Day home">
         <svg class="icon brand-icon" aria-hidden="true"><use href="#cloud"/></svg>
         <span>AWS <strong>Day</strong></span>
       </a>
-      <nav aria-label="Main navigation">
+      <button class="menu-toggle" aria-label="Menu" type="button" aria-controls="main-nav" aria-expanded="false" hidden>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 5h18M3 12h18M3 19h18"/><path d="m5 5 14 14M5 19 19 5"/>
+        </svg>
+      </button>
+      <nav id="main-nav" aria-label="Main navigation">
         <a href="#features">Organizer tools</a>
         <a href="#cities">Explore cities</a>
-        <a href="/organize/" class="organizer-link">Organizer sign-in</a>
+        <a href="#how-it-works">How it works</a>
       </nav>
+      <a href="/organize/" class="organizer-link">
+        <svg class="icon" aria-hidden="true"><use href="#person"/></svg>
+        <span class="organizer-label">Organizer sign-in</span><span class="mobile-label">Sign in</span>
+      </a>
     </div>
   </header>
   <main id="main">
@@ -46,83 +57,126 @@
       <div class="shell hero-inner">
         <div class="hero-copy">
           <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#globe"/></svg> For AWS community organizers</p>
-          <h1 id="hero-title">Bring AWS Community Day <span>to your city.</span></h1>
-          <p class="hero-description">Request a city address with your email. Once approved, publish your event and manage speakers, sponsors and volunteers right here.</p>
+          <svg class="flight" aria-hidden="true" viewBox="0 0 205 114" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 83C22 100 86 101 80 70S28 67 58 87Q90 112 145 49" stroke="#e2edbf" stroke-width="2.2" stroke-dasharray="5 8"/>
+            <g stroke="#ffae50" stroke-width="2.5">
+              <path fill="#ffae50" d="m124 31 67-21-29 57-10-20-10 8v-16Z"/>
+              <path fill="#a54500" d="M142 39 191 10 152 47 142 55Z"/>
+              <path fill="#fff7df" d="M124 31 191 10 142 39Z"/>
+            </g>
+          </svg>
+          <h1 id="hero-title">Bring AWS <br>Community Day <br><span>to your city.<svg aria-hidden="true" viewBox="0 0 330 22" preserveAspectRatio="none"><path d="M3 18C60 3 219-6 326 10Q332 12 325 14C225 7 108 9 6 22Q0 22 3 18Z"/></svg></span></h1>
+          <p class="hero-description">Publish your event at <strong>your-city.awsday.org</strong> and manage speakers, sponsors and volunteers in one place.</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="/organize/?request=1">Request a city site</a>
-            <a class="button button-quiet" href="#cities">Explore city sites</a>
+            <a class="button button-primary" href="/organize/?request=1">Request a city site <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a class="button button-quiet" href="#cities"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg>Explore cities</a>
           </div>
         </div>
-        <div class="hero-visual">
-          <div class="hero-tiles" aria-hidden="true">
-            <img class="hero-city hero-city-vancouver" src="/assets/city-vancouver.jpg" width="780" height="820" alt="" fetchpriority="high">
-            <img class="hero-city hero-city-toronto" src="/assets/city-toronto.jpg" width="780" height="820" alt="">
-            <img class="hero-city hero-city-victoria" src="/assets/city-victoria.jpg" width="780" height="820" alt="">
+        <div class="hero-visual" role="group" aria-label="Featured cities">
+          <div class="hero-art">
+            <img data-city="vancouver" src="/assets/city-vancouver.jpg" width="780" height="820" alt="" fetchpriority="high">
+            <img data-city="toronto" src="/assets/city-toronto.jpg" width="780" height="820" alt="" fetchpriority="low" hidden>
+            <img data-city="victoria" src="/assets/city-victoria.jpg" width="780" height="820" alt="" fetchpriority="low" hidden>
           </div>
-          <div class="address">
-            <span class="address-icon"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg></span>
-            <div><span class="address-label">Your event address</span><span class="address-url">your-city<span>.awsday.org</span></span></div>
+          <div class="gallery-controls">
+            <a class="location" href="https://vancouver.awsday.ca/">
+              <svg class="icon" aria-hidden="true"><use href="#pin"/></svg>
+              <span aria-live="polite" aria-atomic="true">Vancouver, Canada</span>
+              <svg class="icon" aria-hidden="true"><use href="#visit"/></svg>
+            </a>
+            <button type="button" aria-label="Previous city" hidden><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+            <button type="button" aria-label="Next city" hidden><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
           </div>
         </div>
       </div>
-      <svg class="hero-wave" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true"><path d="M0 30C190 5 316 43 514 26S784 8 963 27 1230 12 1440 31V48H0Z"/></svg>
+      <svg class="hero-wave" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22Q175 2 360 18T720 19T1080 22T1440 10V48H0Z"/></svg>
     </section>
     <section id="features" class="shell section features" aria-labelledby="features-title">
       <div class="section-intro">
-        <h2 id="features-title">The tools to run your Community Day</h2>
-        <p>Send attendees to one public site. Give your team one place to organize the people behind it.</p>
+        <h2 id="features-title">Tools for organizers<svg viewBox="0 0 44 42" aria-hidden="true"><path d="M4 20 10 3m5 22L33 8m-12 27 19-4"/></svg></h2>
       </div>
       <div class="feature-grid">
         <article class="feature feature-peach">
-          <svg class="icon" aria-hidden="true"><use href="#site"/></svg>
+          <svg class="tool-art" viewBox="0 0 80 72" aria-hidden="true">
+            <g transform="rotate(-6 40 36)">
+              <rect x="8" y="11" width="57" height="44" rx="6" fill="#fff9ef"/>
+              <path fill="#ff944e" d="M8 24v-7q0-6 6-6h45q6 0 6 6v7Z"/>
+              <path d="M15 17.5h.3m5.7 0h.3m5.7 0h.3M17 33h21M17 41h14"/>
+              <path fill="#ffbd76" d="m43 34 27 14-11 3 6 12-7 3-6-12-8 8Z"/>
+            </g>
+          </svg>
           <h3>Your city website</h3>
-          <p>Publish your agenda, venue map and photos. Schedule when sections appear, link to Luma or Meetup for tickets and archive past years.</p>
+          <p>Share your agenda, map and photos. Schedule updates, link to Luma or Meetup for tickets and archive past events.</p>
         </article>
         <article class="feature feature-yellow">
-          <svg class="icon" aria-hidden="true"><use href="#people"/></svg>
+          <svg class="tool-art" viewBox="0 0 80 72" aria-hidden="true">
+            <path fill="#fff9ef" d="M4 53q0-15 15-15t15 15v5H4Zm42 0q0-15 15-15t15 15v5H46Z"/>
+            <circle cx="19" cy="27" r="8" fill="#fff9ef"/><circle cx="61" cy="27" r="8" fill="#fff9ef"/>
+            <path fill="#ffc13e" d="M21 63v-4a19 17 0 0 1 38 0v4Z"/>
+            <circle cx="40" cy="29" r="10" fill="#ffcf4a"/>
+            <path d="M40 10V3m-9 10-5-6m23 6 5-6"/>
+          </svg>
           <h3>Volunteers</h3>
-          <p>Take signups, post briefings in a private portal, email the team and link to WhatsApp or your group chat.</p>
+          <p>Collect signups, assign shifts and share private briefings. Email your team or link to your WhatsApp group.</p>
         </article>
         <article class="feature feature-lime">
-          <svg class="icon" aria-hidden="true"><use href="#sponsors"/></svg>
+          <svg class="tool-art" viewBox="0 0 80 72" aria-hidden="true">
+            <g transform="rotate(9 40 36)">
+              <path fill="#fafbea" d="m29 35-9 29 12-4 7 8 6-28m7-5 9 29-12-4-7 8-3-18"/>
+              <circle cx="40" cy="27" r="22" fill="#a4d36f"/>
+              <path fill="#fff9ef" d="m40 13 4.3 8.6 9.7 1.4-7 7 1.6 9.5-8.6-4.6-8.6 4.6L33 30l-7-7 9.7-1.4Z"/>
+            </g>
+          </svg>
           <h3>Sponsors</h3>
-          <p>Collect sponsorship interest and give confirmed sponsors a sign-in portal for event logistics and updates.</p>
+          <p>Review sponsorship requests, collect logos and share agreements, logistics and updates in a private portal.</p>
         </article>
         <article class="feature feature-blue">
-          <svg class="icon" aria-hidden="true"><use href="#microphone"/></svg>
+          <svg class="tool-art" viewBox="0 0 80 72" aria-hidden="true">
+            <g transform="rotate(34 40 36)">
+              <path fill="#fff9ef" d="M30 31h20l-4 32H34Z"/>
+              <circle cx="40" cy="22" r="17" fill="#65c6eb"/>
+              <path d="M24 19h32M40 46v6M31 40h18"/>
+            </g>
+            <path d="m14 21 7 3M22 8l5 7m39 32 6 6m-2-17 7 2"/>
+          </svg>
           <h3>Speakers</h3>
-          <p>Open a call for speakers, review and score proposals, and publish the lineup and schedule when they’re ready.</p>
+          <p>Open your call for speakers, review and score proposals, then publish your speaker lineup and session schedule.</p>
         </article>
       </div>
     </section>
     <section id="cities" class="shell section cities" aria-labelledby="cities-title">
-      <div class="section-intro">
+      <div class="directory-heading">
         <h2 id="cities-title">Explore city sites</h2>
-        <p>See how local organizers bring their AWS communities together.</p>
+        <label class="city-search" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#search"/></svg>
+          <input type="search" aria-label="Search by city or country" aria-controls="city-directory" placeholder="Search by city or country">
+        </label>
       </div>
+      <p class="search-status" role="status"></p>
       <div class="city-grid" id="city-directory">
         <a class="city-card" data-city="toronto" href="https://toronto.awsday.ca/">
           <img src="/assets/city-toronto.jpg" width="780" height="820" alt="" loading="lazy">
-          <div class="city-card-content"><div><h3>Toronto</h3><p>Canada</p></div><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></div>
+          <div class="city-card-content"><div><h3>Toronto</h3><p>Canada</p></div><svg class="icon" aria-hidden="true"><use href="#visit"/></svg></div>
         </a>
         <a class="city-card" data-city="victoria" href="https://victoria.awsday.ca/">
           <img src="/assets/city-victoria.jpg" width="780" height="820" alt="" loading="lazy">
-          <div class="city-card-content"><div><h3>Victoria</h3><p>Canada</p></div><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></div>
+          <div class="city-card-content"><div><h3>Victoria</h3><p>Canada</p></div><svg class="icon" aria-hidden="true"><use href="#visit"/></svg></div>
         </a>
         <a class="city-card" data-city="vancouver" href="https://vancouver.awsday.ca/">
           <img src="/assets/city-vancouver.jpg" width="780" height="820" alt="" loading="lazy">
-          <div class="city-card-content"><div><h3>Vancouver</h3><p>Canada</p></div><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></div>
+          <div class="city-card-content"><div><h3>Vancouver</h3><p>Canada</p></div><svg class="icon" aria-hidden="true"><use href="#visit"/></svg></div>
         </a>
       </div>
     </section>
-    <section class="shell section community" aria-labelledby="community-title">
+    <section id="how-it-works" class="shell section community" aria-labelledby="community-title">
       <div class="community-inner">
-        <div aria-hidden="true" class="community-decoration"><svg class="icon"><use href="#cloud"/></svg></div>
-        <div>
-          <h2 id="community-title">Built by the community, for the community.</h2>
-          <p>Start with your user group link and a short note about your role. You can run the whole site in your browser. GitHub publishing is optional.</p>
-        </div>
-        <a class="button button-primary" href="/organize/?request=1">Request a city site</a>
+        <h2 id="community-title">How it works</h2>
+        <ol>
+          <li><h3>Request your address</h3><p>Sign in with your email, choose a city address and share your AWS User Group link and a short note about your role.</p></li>
+          <li><h3>Get your workspace</h3><p>Once a reviewer confirms your role, you’ll get an email with links to your website and organizer portal.</p></li>
+          <li><h3>Publish your event</h3><p>Invite your team, add your event details and publish from your browser. GitHub publishing is optional.</p></li>
+        </ol>
+        <a class="button button-primary" href="/organize/?request=1">Request a city site <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
     </section>
   </main>
@@ -134,9 +188,11 @@
       </div>
       <nav aria-label="Footer navigation">
         <a href="#cities">City sites</a>
+        <a href="/organize/?directory=1">Speaker directory</a>
         <a href="/organize/">Organizer sign-in</a>
         <a href="/privacy/">Privacy policy</a>
         <a href="mailto:info@awsday.ca">Contact</a>
+        <a href="#top" aria-label="Back to top"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </nav>
     </div>
   </footer>

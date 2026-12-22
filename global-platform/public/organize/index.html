@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#104633">
+  <meta name="theme-color" content="#073b29">
   <meta name="robots" content="noindex">
   <title>Community Day Portal | AWS Day</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/organize/styles.css">
   <link rel="stylesheet" href="/organize/mailbox.css">
   <link rel="stylesheet" href="/organize/operations.css">
@@ -21,14 +23,16 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/" aria-label="AWS Day home">
-        <span class="brand-mark" aria-hidden="true">☁</span>
-        <span>AWS Day</span>
+        <svg class="brand-mark" viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+          <path d="M14 36a9 9 0 0 1-1.3-17.9 12 12 0 0 1 23.6-3.2A10.6 10.6 0 0 1 35.5 36Z"/>
+        </svg>
+        <span>AWS <strong>Day</strong></span>
       </a>
       <nav aria-label="Portal navigation">
         <a id="portal-home" href="/organize/">Portal home</a>
         <a href="/organize/?directory=1">Speakers</a>
-        <span id="account"></span>
       </nav>
+      <span id="account"></span>
     </div>
   </header>
   <main id="main">
@@ -37,6 +41,15 @@
         <p class="eyebrow">AWS Community Day</p>
         <h1>Community Day portal</h1>
       </div>
+      <svg class="mail-flight" viewBox="0 0 340 160" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 116C67 150 149 95 118 70S65 113 123 126Q168 136 221 83" stroke="#d9edbc" stroke-width="2.6" stroke-dasharray="7 10"/>
+        <g stroke="#ffb95c" stroke-width="3">
+          <path fill="#ffb95c" d="m187 57 112-34-48 92-18-31-14 12-1-26Z"/>
+          <path fill="#b85200" d="M218 70l81-47-66 61-14 12Z"/>
+          <path fill="#ffefd7" d="m187 57 112-34-81 47Z"/>
+          <path d="m303 60 13 3m-5-21 16-3m-46-28-9-7"/>
+        </g>
+      </svg>
     </section>
     <div class="container main-inner">
       <div id="notices" class="notices" role="status" aria-live="polite"></div>
