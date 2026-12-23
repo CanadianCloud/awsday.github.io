@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { hash } from '../platform/auth.mjs';
 import { createHttpHandler } from '../platform/http.mjs';
 import { createMemoryStore, createService } from '../platform/service.mjs';
 
@@ -27,7 +28,7 @@ const service = createService({
 const route = createHttpHandler({ service });
 const errors = [];
 
-async function makePage(browser, options) {
+async function makePage(browser, options, handle = route) {
   const page = await browser.newPage(options);
   await page.route('**/*', async intercepted => {
     const incoming = intercepted.request();
@@ -39,7 +40,7 @@ async function makePage(browser, options) {
         headers: await incoming.allHeaders(),
         body: incoming.postDataBuffer() ?? undefined,
       });
-      const response = await route(request, { clientIp: '127.0.0.1' });
+      const response = await handle(request, { clientIp: '127.0.0.1' });
       await intercepted.fulfill({
         status: response.status,
         headers: Object.fromEntries(response.headers),
@@ -177,6 +178,92 @@ test('Google sign-in uses the official button and keeps the login action on phon
   await google.click();
   await page.getByText(/We could not complete sign-in/).waitFor();
   assert.deepEqual(attempts, [{ provider: 'google', action: 'login' }]);
+});
+
+test('sign-in opens the only managed city or offers a choice, with personal pages under Profiles', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 45_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const store = createMemoryStore();
+  const workspaceService = createService({
+    store, loginSecret: 'workspace-browser-test-secret-at-least-thirty-two-characters',
+    mailer: { async send(message) { mailbox.push(message); } },
+  });
+  const email = 'multi-city@example.com';
+  const pk = 'USER#' + hash(email);
+  await store.write(
+    { pk, sk: 'CITY#ottawa', item: { slug: 'ottawa', name: 'Ottawa' } },
+    { pk, sk: 'REQUEST#victoriaville', item: { slug: 'victoriaville', name: 'Victoriaville', status: 'pending' } },
+  );
+  const page = await makePage(browser, { viewport: { width: 390, height: 844 } }, createHttpHandler({ service: workspaceService }));
+  const home = origin + '/organize/';
+  const header = page.getByRole('banner');
+  const profiles = header.getByText('Profiles', { exact: true });
+  const choose = page.getByRole('heading', { level: 1, name: 'Choose an event workspace' });
+  const switcher = header.getByRole('link', { name: 'Switch workspace' });
+  const cityLink = name => page.getByRole('main').getByRole('link', { name });
+  async function enter(cityName) {
+    if (cityName) {
+      await workspaceService.registerApprovedCity({
+        id: 'event-' + cityName, citySlug: cityName.toLowerCase(), cityName, email, createdAt: new Date().toISOString(),
+      });
+      await page.getByRole('button', { name: 'Sign out' }).click();
+      await page.getByRole('button', { name: 'Send sign-in code' }).waitFor();
+    } else await page.goto(home);
+    await signIn(page, email);
+  }
+
+  await enter();
+  await cityLink('Ottawa').waitFor();
+  assert.equal(await choose.count(), 0, 'A participant has no managed workspaces');
+  await enter('Calgary');
+  await page.getByRole('heading', { name: 'City Owner workspace' }).waitFor();
+  assert.equal(page.url(), home + '?city=calgary');
+  assert.equal(await switcher.count(), 0);
+  assert.equal(await page.locator('a[href*="directory=1"]:visible').count(), 0);
+  const personal = header.getByRole('link', { name: 'Your Community Days' });
+  assert.equal(await personal.isVisible(), false);
+  await profiles.press('Enter');
+  for (const [name, key] of [['Your Community Days', 'profile'], ['My talks and profile', 'library'], ['Request a city site', 'request']]) {
+    const link = header.getByRole('link', { name, exact: true });
+    assert.ok(await link.isVisible(), name);
+    assert.equal(await link.getAttribute('href'), '/organize/?' + key + '=1');
+  }
+  assert.equal(await header.locator('a[href*="directory=1"]:visible').count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await personal.press('Escape');
+  assert.equal(await personal.isVisible(), false);
+  assert.ok(await profiles.evaluate(summary => summary === document.activeElement));
+  await profiles.click();
+  await personal.click();
+  await cityLink('Ottawa').waitFor();
+  assert.equal(page.url(), home + '?profile=1');
+  await page.getByText('Password settings', { exact: true }).waitFor();
+  assert.equal(await page.locator('a[href*="directory=1"]:visible').count(), 0);
+
+  await enter('Edmonton');
+  await choose.waitFor();
+  await cityLink('Calgary').waitFor();
+  assert.equal(await cityLink(/Ottawa|Victoriaville/).count(), 0);
+  await cityLink('Edmonton').click();
+  await switcher.waitFor();
+  assert.equal(page.url(), home + '?city=edmonton');
+  await switcher.click();
+  await choose.waitFor();
+
+  await enter('Montreal');
+  await choose.waitFor();
+  for (const name of ['Calgary', 'Edmonton', 'Montreal']) await cityLink(name).waitFor();
+  await profiles.click();
+  await header.getByRole('link', { name: 'Request a city site' }).click();
+  await page.getByRole('heading', { name: 'Workspace limit reached' }).waitFor();
+  assert.equal(await page.locator('[name=slug]').count(), 0);
+  await page.getByText('victoriaville.awsday.org', { exact: true }).waitFor();
+  await page.goto(home + '?city=calgary&role=volunteer');
+  await page.getByRole('heading', { name: 'Volunteer portal' }).waitFor();
+  assert.deepEqual(errors, []);
 });
 
 test('browser workflow from city request to participant access and published speaker schedule', {

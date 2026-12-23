@@ -259,7 +259,9 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   await entry('Arrival details').waitFor();
   assert.equal(page.url(), deepLink);
   await page.goto(origin + '/organize/');
-  await page.getByText('Your event workspaces', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Event website', exact: true }).waitFor();
+  assert.equal(page.url(), cityPage);
+  assert.equal(await panel.count(), 0, 'Mailbox intent is consumed on the provider return');
   session = '';
   providerSession = applicant.cookie;
   await page.goto(origin + '/organize/?city=ottawa&role=volunteer#chat');

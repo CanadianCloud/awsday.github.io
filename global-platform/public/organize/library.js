@@ -154,7 +154,7 @@ export function libraryPanel({ api, action, notify }) {
     }
     for (const title of Object.keys(views)) controls.append(quiet(title, () => select(title)))
     select(active)
-    return stack(controls, ...Object.values(views), row(link('Browse the speaker directory', directory)))
+    return stack(controls, ...Object.values(views))
   })
 }
 

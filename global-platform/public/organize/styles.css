@@ -39,16 +39,25 @@ a { color: inherit; text-underline-offset: .22em; }
 
 .site-header { background: var(--cream); }
 .header-inner { min-height: 4.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.65rem; padding-block: .5rem; }
-.site-header nav { margin-left: auto; }
+#portal-nav { margin-left: auto; }
 .brand { display: inline-flex; align-items: center; gap: .4rem; text-decoration: none; color: var(--green); font-size: 1.5625rem; font-weight: 950; line-height: 1.15; letter-spacing: -.04em; white-space: nowrap; }
 .brand-mark { fill: none; stroke: #e56b00; stroke-width: 3.5; stroke-linejoin: round; }
 .brand strong { color: #ad4d00; font-weight: inherit; }
-.site-header nav, #account { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem 1.65rem; min-width: 0; }
+#portal-nav, #account { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem 1.65rem; min-width: 0; }
 .site-header nav a { display: flex; align-items: center; min-height: 2.75rem; font-weight: 800; text-decoration: none; }
 .site-header nav a:hover { color: #994300; text-decoration: underline; }
 #account { gap: .4rem 1rem; }
 #account:empty { display: none; }
-.account-email { min-width: 0; max-width: 18rem; overflow-wrap: anywhere; color: var(--muted); }
+.profile-menu { position: relative; }
+.profile-menu summary { display: flex; align-items: center; gap: .65rem; min-height: 2.75rem; font-weight: 850; cursor: pointer; list-style: none; }
+.profile-menu summary::-webkit-details-marker { display: none; }
+.profile-menu summary::after { content: ""; width: .5rem; height: .5rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-.12rem) rotate(45deg); }
+.profile-menu[open] summary::after { transform: translateY(.12rem) rotate(225deg); }
+.profile-menu summary:hover, .profile-menu[open] summary { color: var(--orange-dark); }
+.profile-menu nav { position: absolute; right: 0; top: calc(100% + .25rem); z-index: 5; width: min(18rem, 100vw - 3rem); padding: .5rem; background: var(--white); border: 1px solid var(--border); border-radius: 1rem; box-shadow: 0 .75rem 2rem #073b2924; }
+.profile-menu nav a { padding: .5rem .8rem; border-radius: .65rem; }
+.profile-menu nav a:hover, .profile-menu nav [aria-current] { background: var(--green-soft); }
+.account-email { display: block; font-size: .9rem; overflow-wrap: anywhere; color: var(--muted); padding: .5rem .8rem .75rem; border-bottom: 1px solid var(--border); margin-bottom: .35rem; }
 
 .context { background: radial-gradient(ellipse at 85% 135%, #206144, transparent 68%), var(--green); color: var(--cream); padding-block: 2rem 2.2rem; position: relative; overflow: hidden; }
 .context h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.08; letter-spacing: -.04em; font-weight: 950; text-wrap: balance; overflow-wrap: anywhere; }
@@ -61,6 +70,12 @@ a { color: inherit; text-underline-offset: .22em; }
 }
 .eyebrow { margin-bottom: .5rem; color: var(--orange-dark); font-weight: 900; font-size: .875rem; letter-spacing: .105em; text-transform: uppercase; }
 .main-inner { padding-block: 2rem 3rem; }
+.portal-content { max-width: 56rem; margin-inline: auto; }
+.workspace-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin: 0; padding: 0; list-style: none; }
+.workspace-choices a { position: relative; display: flex; flex-direction: column; gap: .25rem; height: 100%; padding: 1.5rem 3.5rem 1.5rem 1.5rem; border: 1px solid var(--border); border-radius: 1.25rem; background: var(--white); text-decoration: none; overflow-wrap: anywhere; }
+.workspace-choices a:is(:hover, :focus-visible) { border-color: var(--green); background: var(--green-soft); }
+.workspace-choices a::after { content: "→"; position: absolute; right: 1.25rem; top: 50%; transform: translateY(-50%); font-size: 1.5rem; font-weight: 900; color: var(--green); }
+.workspace-choices strong { font-size: 1.55rem; font-weight: 950; letter-spacing: -.035em; line-height: 1.15; }
 .site-footer { border-top: 1px solid var(--border); padding-block: 1.35rem; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.65rem; font-size: .95rem; }
 .site-footer p { margin-right: auto; }
 .site-footer a { font-weight: 800; color: var(--green); }
@@ -277,7 +292,7 @@ fieldset > legend { padding-inline: .4rem; }
   .brand { font-size: 1.35rem; }
   .brand-mark { width: 2.25rem; height: 2.25rem; }
   #account { flex: 1 0 100%; justify-content: space-between; }
-  .account-email { max-width: calc(100% - 7rem); }
+  .profile-menu nav { left: 0; right: auto; }
   .layout, .login-layout { grid-template-columns: minmax(0, 1fr); }
   .nav-panel nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.2rem), 1fr)); gap: .3rem; }
   .nav-panel a, .nav-panel button { display: flex; align-items: center; justify-content: flex-start; min-height: 2.75rem; padding: .45rem; font-size: .9rem; line-height: 1.28; overflow-wrap: anywhere; }
@@ -290,7 +305,7 @@ fieldset > legend { padding-inline: .4rem; }
 @media (max-width: 37rem) {
   .container { width: calc(100% - 1.75rem); }
   .header-inner { gap: .2rem .55rem; padding-inline: .35rem; }
-  .site-header nav { font-size: .875rem; gap: 0 .85rem; }
+  #portal-nav { font-size: .875rem; gap: 0 .85rem; }
   .account-email { font-size: .875rem; }
   .fields.two, .role-cards { grid-template-columns: minmax(0, 1fr); }
   .context { padding-block: 1.35rem 1.55rem; }
@@ -319,7 +334,7 @@ fieldset > legend { padding-inline: .4rem; }
 @media (max-width: 21rem) {
   .brand { font-size: 1.1rem; }
   .brand-mark { width: 1.85rem; }
-  .site-header nav { gap: .65rem; }
+  #portal-nav { gap: .65rem; }
 }
 
 @media (max-height: 30rem) {

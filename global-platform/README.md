@@ -12,6 +12,14 @@ See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluatio
 4. Review volunteer signups, sponsorship interest and session proposals. Publish role-specific instructions and announcements for approved participants. Optionally email the approved members of that role and share a volunteer group-chat link.
 5. Open **Operations** to manage volunteers and sponsors, or choose **Committee** in that group for the shared plan. Open **Speakers** to review proposals and use speaker tools.
 
+### Sign-in and workspace limits
+
+The [organizer portal](https://awsday.org/organize/) opens your only event workspace automatically. If you manage several, choose a city at sign-in and use **Switch workspace** to change cities. A link to a specific event or application still opens that destination. The Master Admin retains the all-cities view.
+
+Open **Profiles** for **Your Community Days**, **My talks and profile** or **Request a city site**. Password settings and connected accounts are under **Your Community Days**. The public speaker directory remains available from the AWS Day homepage.
+
+An account can manage up to three cities as an owner or organizer team member. Event years in one city share a workspace. Participant roles, pending requests and platform-wide administrative access do not count. Existing assignments are preserved. Transferring ownership leaves the former owner on the team, so a city owner must also remove that team membership to free a place.
+
 ### After applications arrive
 
 Speakers, sponsors and volunteers have **Private chat** on each application, including before a decision. Only the applicant and the committee members managing that group can read it. A participant role grants no mailbox access. A person who also holds a committee role can still use the shared inbox if that role includes Communications.

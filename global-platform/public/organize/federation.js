@@ -42,7 +42,7 @@ export function federationPanel({ me, api, action, notify }) {
         })
       })
       const help = !me
-        ? 'First time? Sign in with an email code, then connect an account on your portal home page.'
+        ? 'First time? Sign in with an email code, then connect an account under Profiles → Your Community Days.'
         : state.verified
           ? 'Connect only an account you control. You can always sign in by email code.'
           : 'Sign out and use a new email code to manage connected accounts.'

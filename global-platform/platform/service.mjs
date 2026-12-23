@@ -28,6 +28,7 @@ export { createMemoryStore } from './storage.mjs';
 const CITY_INDEX = 'CITIES';
 const PUBLISHED_INDEX = 'PUBLISHED';
 const PUBLIC_EVENT = 'PUBLIC_EVENT';
+const WORKSPACE_LIMIT = 3;
 const LEGACY_CITIES = new Set(['toronto', 'victoria', 'vancouver']);
 const STATUSES = new Set(['submitted', 'shortlisted', 'approved', 'declined', 'waitlisted']);
 const apiHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
@@ -226,6 +227,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       }
       throw new Problem(409, 'This city address is already requested or in use.');
     }
+    await checkWorkspaceLimit(user.email);
     await auth.takeLimit('city-request', user.email, 5, 86_400);
     const row = { slug, name, country, groupUrl, leadershipNotes, email: user.email, status: 'pending', createdAt: currentTime(), version: randomUUID() };
     await store.write(
@@ -254,17 +256,19 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       createdAt, decidedAt: currentTime(), version: randomUUID(),
     };
     try {
-      await store.write(
+      await grantWorkspace(email,
         { pk: CITY_INDEX, sk: slug, version: null, item: city },
         { pk: userKey(email), sk: `TEAM#${slug}`, version: null, item: { ...directoryEntry(city), role: 'owner' } },
         ...welcomeWrites(city),
       );
     } catch (error) {
-      if (!(error instanceof WriteConflict)) throw error;
+      // A retry of an existing approval is valid even if the original
+      // applicant has since filled all of their workspace slots.
+      if (!(error instanceof WriteConflict) && !(error instanceof Problem && error.status === 409)) throw error;
       const existing = await store.get(CITY_INDEX, slug);
       // Do not release the upstream approval lock while another invocation
       // might still be committing the same application.
-      if (!existing && error instanceof TransactionInProgress) throw error;
+      if (!existing && (error instanceof TransactionInProgress || error instanceof Problem)) throw error;
       // An approval retry must never reinstate the original owner or overwrite
       // the current team's edits, even if the original applicant has left.
       must(existing?.sourceApplicationId === sourceApplicationId && existing.status === 'approved',
@@ -289,19 +293,19 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     }
     must(current.status === 'pending', 409, 'That city request has already been decided.');
     const row = { ...current, status, decidedAt: currentTime(), version: randomUUID() };
-    await store.write(
+    const writes = [
       { pk: CITY_INDEX, sk: slug, version: current.version, item: row },
       { pk: userKey(row.email), sk: `REQUEST#${slug}`, item: row },
-      ...(status === 'approved' ? welcomeWrites(row) : []),
-    );
+    ];
+    if (status === 'approved') await grantWorkspace(row.email, ...writes, ...welcomeWrites(row));
+    else await store.write(...writes);
     const result = showRequest(row, true);
     if (status === 'approved') result.ownerNotificationStatus = await emailCityReview(row, true);
     return result;
   }
 
-  async function getMe(user) {
-    if (!user) return null;
-    const records = await store.list(userKey(user.email));
+  async function personalDirectory(email) {
+    const records = await store.list(userKey(email));
     const cities = new Map();
     const requests = [];
     for (const record of records) {
@@ -316,6 +320,41 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
         cities.set(record.slug, { ...directoryEntry(record), organizer: false, owner: false });
       }
     }
+    const workspaceCount = [...cities.values()].filter(city => city.organizer).length;
+    return { cities, requests, workspaceCount };
+  }
+
+  async function checkWorkspaceLimit(email) {
+    const { workspaceCount } = await personalDirectory(email);
+    must(workspaceCount < WORKSPACE_LIMIT, 409,
+      `This account has reached the limit of ${WORKSPACE_LIMIT} event workspaces. An existing team must remove the account before it can join another.`);
+  }
+
+  // Read the version BEFORE counting existing assignments. Concurrent grants
+  // must compete over the same version, even when they concern different cities.
+  // The directory stays authoritative for legacy owners, transfers and removals.
+  async function grantWorkspace(email, ...writes) {
+    const pk = userKey(email);
+    const sk = 'WORKSPACE_GRANTS';
+    let previous = await store.get(pk, sk);
+    for (let attempt = 0; ; attempt++) {
+      await checkWorkspaceLimit(email);
+      try {
+        await store.write(...writes, { pk, sk, version: previous?.version ?? null, item: { version: randomUUID() } });
+        return;
+      } catch (error) {
+        if (!(error instanceof WriteConflict) || error instanceof TransactionInProgress || attempt >= WORKSPACE_LIMIT) throw error;
+        const current = await store.get(pk, sk);
+        if (current?.version === previous?.version) throw error;
+        previous = current;
+      }
+    }
+  }
+
+  async function getMe(user) {
+    if (!user) return null;
+    const { cities, requests, workspaceCount } = await personalDirectory(user.email);
+    const personalCities = user.masterAdmin ? [...cities.values()] : undefined;
     if (user.masterAdmin) {
       for (const city of await store.list(CITY_INDEX)) {
         if (city.status === 'approved') {
@@ -323,7 +362,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
         }
       }
     }
-    return { ...user, cities: [...cities.values()], requests };
+    return { ...user, cities: [...cities.values()], personalCities, requests, workspaceCount, workspaceLimit: WORKSPACE_LIMIT };
   }
 
   async function getTeam(city) {
@@ -389,7 +428,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     } else if (add && !existing) {
       // Previous client versions did not send a permissions list.
       const assignment = body.permissions === undefined ? {} : { permissions: validatePermissions(body.permissions) };
-      await store.write(
+      await grantWorkspace(email,
         checkVersion(city),
         { pk, sk, version: null, item: { email, role: 'organizer', ...assignment, version: randomUUID() } },
         { pk: userKey(email), sk: `TEAM#${slug}`, item: directoryEntry(city) },

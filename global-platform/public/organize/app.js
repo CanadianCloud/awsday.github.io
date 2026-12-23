@@ -31,7 +31,8 @@ const role = Object.hasOwn(roles, params.get('role')) ? params.get('role') : ''
 // below still determine whether the person can actually open it.
 const initialTab = cityPattern.test(slug) && !role && params.get('tab') === 'mailbox' ? 'mailbox' : 'event'
 const reviewSlug = params.get('review') || ''
-const requestedPage = params.has('directory') ? 'directory' : params.has('library') ? 'library' : params.has('request') ? 'request' : params.has('admin') || reviewSlug ? 'admin' : 'home'
+const requestedPage = ['directory', 'library', 'request', 'admin', 'profile'].find(page => params.has(page))
+  || (reviewSlug ? 'admin' : params.get('federation') === 'linked' ? 'profile' : 'home')
 const permissions = {
   website: ['Event website', 'Edit and publish the public page, schedule, speaker profiles, sponsor logos and photos.'],
   speaker: ['Speakers', 'Manage session submissions, reviews and speaker communications.'],
@@ -62,6 +63,7 @@ const content = document.getElementById('content')
 const notices = document.getElementById('notices')
 const context = document.getElementById('context').firstElementChild
 const account = document.getElementById('account')
+const portalNav = document.getElementById('portal-nav')
 const state = {
   me: null,
   cities: [],
@@ -89,45 +91,41 @@ function api(path, payload) {
   return payload === undefined ? readView(requestData, path) : requestData(path, payload)
 }
 
-// Provider sign-in returns to /organize/. Remember only the city and destination in this
-// browser tab, never a redirect URL, and consume it on the first return.
-const pendingChat = 'awsday.pendingChat'
-const pendingMailbox = 'awsday.pendingMailbox'
+// Provider sign-in returns to /organize/. Remember only known portal
+// destinations in this tab and consume them once, before choosing a workspace.
+const pendingPortal = 'awsday.pendingPortal'
 async function loginApi(path, payload) {
   const result = await api(path, payload)
-  if (role && location.hash === '#chat' && path === 'federation' && payload?.action === 'login' && result?.url) {
+  if (path === 'federation' && payload?.action === 'login' && result?.url) {
     try {
-      sessionStorage.setItem(pendingChat, JSON.stringify({ slug, role, until: Date.now() + 600000 }))
-    } catch { /* Sign-in can still finish on the portal home page. */ }
-  }
-  if (initialTab === 'mailbox' && path === 'federation' && payload?.action === 'login' && result?.url) {
-    try {
-      sessionStorage.setItem(pendingMailbox, JSON.stringify({ slug, year: archiveYear, until: Date.now() + 600000 }))
+      sessionStorage.setItem(pendingPortal, JSON.stringify({
+        slug, role, year: archiveYear, tab: initialTab, page: requestedPage,
+        chat: Boolean(role && location.hash === '#chat'), until: Date.now() + 600000,
+      }))
     } catch { /* Provider sign-in can still finish on the portal home page. */ }
   }
   return result
 }
 
-function resumePortalLink(me) {
+function resumePortal(me) {
   try {
-    const chat = sessionStorage.getItem(pendingChat)
-    if (chat && me && !location.search) {
-      sessionStorage.removeItem(pendingChat)
-      const next = JSON.parse(chat)
-      if (next.until > Date.now() && cityPattern.test(next.slug) && Object.hasOwn(roles, next.role)) {
-        location.replace(portalUrl(next.slug, next.role) + '#chat')
-        return true
-      }
-    }
-    const saved = sessionStorage.getItem(pendingMailbox)
+    const saved = sessionStorage.getItem(pendingPortal)
     if (!saved) return false
-    sessionStorage.removeItem(pendingMailbox)
+    sessionStorage.removeItem(pendingPortal)
     const next = JSON.parse(saved)
-    if (location.search || !(next.until > Date.now()) || !cityPattern.test(next.slug) ||
-      !me?.cities?.some(city => city.organizer && city.slug === next.slug)) return false
-    const query = new URLSearchParams({ city: next.slug, tab: 'mailbox' })
-    if (/^\d{4}$/.test(next.year)) query.set('year', next.year)
-    location.replace('/organize/?' + query)
+    if (!me || location.search || !(next.until > Date.now())) return false
+    const query = new URLSearchParams()
+    if (next.slug && cityPattern.test(next.slug)) {
+      query.set('city', next.slug)
+      if (Object.hasOwn(roles, next.role)) query.set('role', next.role)
+      else if (next.tab === 'mailbox') {
+        if (!me.cities.some(city => city.organizer && city.slug === next.slug)) return false
+        query.set('tab', 'mailbox')
+      }
+      if (/^\d{4}$/.test(next.year)) query.set('year', next.year)
+    } else if (['profile', 'library', 'request'].includes(next.page)) query.set(next.page, '1')
+    else return false
+    location.replace('/organize/?' + query + (next.chat && query.has('role') ? '#chat' : ''))
     return true
   } catch { return false }
 }
@@ -169,25 +167,71 @@ function empty(message) {
   return paragraph(message, 'empty')
 }
 
+// The Master Admin's city list is platform-wide, not a personal assignment list.
+function managedCities(me) {
+  return me && !me.masterAdmin ? me.cities.filter(city => city.organizer) : []
+}
+
+function profileMenu() {
+  const item = (page, title) => node('a', {
+    href: '/organize/?' + page + '=1',
+    'aria-current': !slug && requestedPage === page ? 'page' : null,
+  }, title)
+  const summary = node('summary', {}, 'Profiles')
+  const menu = node('details', { className: 'profile-menu' }, summary,
+    node('nav', { 'aria-label': 'Profiles' },
+      node('span', { className: 'account-email' }, state.me.email),
+      item('profile', 'Your Community Days'),
+      item('library', 'My talks and profile'),
+      item('request', 'Request a city site'),
+    ))
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.open) {
+      menu.open = false
+      summary.focus()
+    }
+  })
+  return menu
+}
+
+function closeProfilesOutside(event) {
+  const menu = account.querySelector('details[open]')
+  if (menu && !menu.contains(event.target)) menu.open = false
+}
+document.addEventListener('click', closeProfilesOutside)
+document.addEventListener('focusin', closeProfilesOutside)
+
 function renderAccount() {
   if (!state.me) {
+    portalNav.replaceChildren(link('Portal home', '/organize/'))
     account.replaceChildren()
     return
   }
+  const workspaces = managedCities(state.me)
+  portalNav.replaceChildren()
+  if (state.me.masterAdmin && (slug || requestedPage !== 'home')) {
+    portalNav.append(link('All city workspaces', '/organize/'))
+  } else if (workspaces.length > 1 && (slug || requestedPage !== 'home')) {
+    portalNav.append(link('Switch workspace', '/organize/'))
+  } else if (workspaces.length === 1 && (slug !== workspaces[0].slug || role || archiveYear)) {
+    portalNav.append(link('Event workspace', portalUrl(workspaces[0].slug)))
+  }
+  if (state.me.admin && requestedPage !== 'admin') {
+    portalNav.append(link('Review city requests', '/organize/?admin=1'))
+  }
+  if (state.me.masterAdmin && !slug) portalNav.append(link('All subdomain applications', 'https://app.awsday.org/'))
   account.replaceChildren(
-    node('span', { className: 'account-email' }, state.me.email),
+    profileMenu(),
     button('Sign out', {
       className: 'button quiet small',
       onclick: async event => {
         if (!mayLeaveEditor()) return
         const control = event.currentTarget
         control.disabled = true
-        await action(() => api('logout', {}), async () => {
-          state.codeEmail = ''
-          state.reviewFocused = false
-          state.workspaceTab = initialTab
-          notices.replaceChildren()
-          await refresh()
+        await action(() => api('logout', {}), () => {
+          // The user already confirmed discarding any edits before sign-out.
+          content.replaceChildren()
+          location.replace('/organize/')
         })
         control.disabled = false
       },
@@ -289,6 +333,16 @@ function cityList(cities, signedIn) {
         signedIn && state.me.masterAdmin && city.slug + '.awsday.org',
         signedIn && cityRole(city),
       ].filter(Boolean).join(' · ')),
+    ))))
+}
+
+function workspaceChooser(cities) {
+  labelAndHeading('AWS Community Day', 'Choose an event workspace')
+  return node('ul', { className: 'workspace-choices' }, cities.map(city =>
+    node('li', {}, node('a', { href: portalUrl(city.slug) },
+      node('span', { className: 'eyebrow' }, cityRole(city)),
+      node('strong', {}, [city.name, city.country].filter(Boolean).join(', ')),
+      node('span', { className: 'subtle' }, city.slug + '.' + (city.domain || 'awsday.org')),
     ))))
 }
 
@@ -394,45 +448,47 @@ function globalView() {
       administering ? null : portalGuide(requesting),
     )
   }
-  const master = state.me.masterAdmin
-  const homeLabel = master ? 'All city workspaces' : 'Your Community Days'
-  labelAndHeading(master ? 'AWS Day · Master Admin' : 'AWS Day', requesting ? 'Request your city site' : administering ? 'City requests' : homeLabel,
-    requesting ? 'Choose your city address and show us how to verify that you lead the local AWS User Group.' : null)
-  const navigation = node('aside', { className: 'panel nav-panel' },
-    node('nav', { 'aria-label': 'Workspace options' },
-      node('a', { href: '/organize/', 'aria-current': requestedPage === 'home' ? 'page' : null }, homeLabel),
-      node('a', { href: '/organize/?library=1', 'aria-current': requestedPage === 'library' ? 'page' : null }, 'My talks and profile'),
-      link('Speaker directory', '/organize/?directory=1'),
-      state.me.admin ? node('a', { href: '/organize/?admin=1', 'aria-current': administering ? 'page' : null }, 'Review city requests') : null,
-      master ? link('All subdomain applications', 'https://app.awsday.org/') : null,
-      node('a', { href: '/organize/?request=1', 'aria-current': requesting ? 'page' : null }, 'Request a city site'),
-    ),
-  )
-  const contents = node('div', { className: 'stack' })
+  const { masterAdmin, admin, cities, requests, workspaceCount, workspaceLimit } = state.me
+  const workspaces = managedCities(state.me)
+  if (requestedPage === 'home' && workspaces.length > 1) return workspaceChooser(workspaces)
+  const atLimit = workspaceCount >= workspaceLimit
+  const contents = node('div', { className: 'stack portal-content' })
   if (requestedPage === 'library') {
-    labelAndHeading('Speaker dashboard', 'My talks and profile')
+    labelAndHeading('Profiles', 'My talks and profile')
     contents.append(libraryPanel(toolsFor()))
   } else if (requesting) {
-    contents.append(panel('Your city and community',
-      paragraph('Once approved, your city gets a coming-soon page. Follow the email link to edit and publish the event here.', 'subtle'),
-      requestForm()))
+    labelAndHeading('Profiles', 'Request your city site',
+      atLimit ? null : 'Choose your city address and show us how to verify that you lead the local AWS User Group.')
+    contents.append(atLimit
+      ? panel('Workspace limit reached',
+        paragraph('You can manage up to ' + workspaceLimit + ' event workspaces. Ask a city owner to remove you from a team before requesting another site. If you own the city, transfer ownership first.'),
+        link('Your Community Days', '/organize/?profile=1'))
+      : panel('Your city and community',
+        paragraph('Once approved, your city gets a coming-soon page. Follow the email link to edit and publish the event here.', 'subtle'),
+        requestForm()))
   } else if (administering) {
+    labelAndHeading('AWS Day', 'City requests')
     contents.append(adminPanel())
-  } else if (master) {
-    const cities = state.me.cities || []
+  } else if (masterAdmin && requestedPage === 'home') {
+    labelAndHeading('AWS Day · Master Admin', 'All city workspaces')
     contents.append(panel('Approved cities', cityList(cities, true) || empty('No city sites have been approved yet.')))
   } else {
-    contents.append(panel('Your event workspaces',
-      cityList(state.me.cities || [], true) || empty('Once you’ve joined a city as an organizer or participant, it will appear here.'),
-      node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button')),
-    ))
+    labelAndHeading('Profiles', 'Your Community Days')
+    const events = state.me.personalCities ?? cities
+    const managed = events.filter(city => city.organizer)
+    const participating = events.filter(city => !city.organizer)
+    if (managed.length) contents.append(panel('Your event workspaces', cityList(managed, true)))
+    if (participating.length) contents.append(panel('Events you’ve joined', cityList(participating, true)))
+    if (!events.length) contents.append(panel('Your events',
+      empty('Once you’ve joined a city as an organizer or participant, it will appear here.'),
+      node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button'))))
+    if (!admin) contents.append(passwordSettings(toolsFor()), federationPanel(toolsFor()))
     if (state.cities.length) contents.append(panel('Find a Community Day', cityList(state.cities, false)))
   }
-  if (requestedPage === 'home' && !state.me.admin) contents.append(passwordSettings(toolsFor()), federationPanel(toolsFor()))
-  if (!administering && requestedPage !== 'library' && state.me.requests?.length) {
-    contents.append(panel('Your city requests', requestList(state.me.requests)))
+  if (!administering && requestedPage !== 'library' && requests?.length) {
+    contents.append(panel('Your city requests', requestList(requests)))
   }
-  return node('div', { className: 'layout' }, navigation, contents)
+  return contents
 }
 
 function adminPanel() {
@@ -933,8 +989,6 @@ function organizerView(workspace) {
     node('div', { className: 'nav-year' }, archive ? workspace.year + ' · Read only' : workspace.year ? workspace.year + ' · Current' : 'Current event'),
     node('nav', { 'aria-label': 'Event management' },
       archive ? link('Back to current event', portalUrl(slug)) : null,
-      workspace.masterAdmin ? link('All city workspaces', '/organize/') : null,
-      workspace.masterAdmin ? link('Review city requests', '/organize/?admin=1') : null,
       workspaceMenu(sections),
     ),
   )
@@ -1072,10 +1126,17 @@ function view() {
 async function refresh() {
   content.setAttribute('aria-busy', 'true')
   try {
-    const [me, cities] = await Promise.all([api('me'), api('cities')])
-    if (resumePortalLink(me)) return
+    const me = await api('me')
+    if (resumePortal(me)) return
+    const workspaces = managedCities(me)
+    if (!slug && requestedPage === 'home' && workspaces.length === 1) {
+      location.replace(portalUrl(workspaces[0].slug))
+      return
+    }
     state.me = me
-    state.cities = cities || []
+    // The public directory is optional and must never block the event editor.
+    const discover = !slug && (requestedPage === 'profile' || (requestedPage === 'home' && !workspaces.length && !me?.masterAdmin))
+    state.cities = discover ? await api('cities').catch(() => []) : []
     state.workspace = null
     state.publicInfo = null
     state.admin = null
