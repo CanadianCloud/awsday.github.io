@@ -89,11 +89,17 @@ function api(path, payload) {
   return payload === undefined ? readView(requestData, path) : requestData(path, payload)
 }
 
-// Provider sign-in returns to /organize/. Remember only the city in this
+// Provider sign-in returns to /organize/. Remember only the city and destination in this
 // browser tab, never a redirect URL, and consume it on the first return.
+const pendingChat = 'awsday.pendingChat'
 const pendingMailbox = 'awsday.pendingMailbox'
 async function loginApi(path, payload) {
   const result = await api(path, payload)
+  if (role && location.hash === '#chat' && path === 'federation' && payload?.action === 'login' && result?.url) {
+    try {
+      sessionStorage.setItem(pendingChat, JSON.stringify({ slug, role, until: Date.now() + 600000 }))
+    } catch { /* Sign-in can still finish on the portal home page. */ }
+  }
   if (initialTab === 'mailbox' && path === 'federation' && payload?.action === 'login' && result?.url) {
     try {
       sessionStorage.setItem(pendingMailbox, JSON.stringify({ slug, year: archiveYear, until: Date.now() + 600000 }))
@@ -102,8 +108,17 @@ async function loginApi(path, payload) {
   return result
 }
 
-function resumeMailbox(me) {
+function resumePortalLink(me) {
   try {
+    const chat = sessionStorage.getItem(pendingChat)
+    if (chat && me && !location.search) {
+      sessionStorage.removeItem(pendingChat)
+      const next = JSON.parse(chat)
+      if (next.until > Date.now() && cityPattern.test(next.slug) && Object.hasOwn(roles, next.role)) {
+        location.replace(portalUrl(next.slug, next.role) + '#chat')
+        return true
+      }
+    }
     const saved = sessionStorage.getItem(pendingMailbox)
     if (!saved) return false
     sessionStorage.removeItem(pendingMailbox)
@@ -183,8 +198,26 @@ function renderAccount() {
 function render(contentNode) {
   renderAccount()
   content.replaceChildren(contentNode)
+  openLinkedChat()
   content.setAttribute('aria-busy', 'false')
 }
+
+function openLinkedChat() {
+  // Summary links contain only the event and role. Choose among the signed-in
+  // applicant's own chats after the portal has loaded.
+  if (role && location.hash === '#chat') {
+    const recent = [...content.querySelectorAll('details[data-chat-at]')]
+      .sort((a, b) => b.dataset.chatAt.localeCompare(a.dataset.chatAt))[0]
+    if (recent) {
+      recent.open = true
+      recent.querySelector('summary').focus()
+      recent.scrollIntoView({ block: 'start' })
+      history.replaceState(history.state, '', location.pathname + location.search)
+    }
+  }
+}
+
+window.addEventListener('hashchange', openLinkedChat)
 
 function loginForm() {
   if (state.codeEmail) {
@@ -535,7 +568,8 @@ function participantPanel(selectedRole, workspace) {
   const apply = open && (selectedRole === 'speaker' || !existing.length)
   return node('div', { className: 'stack' },
     node('div', { className: 'row' }, link('All event roles', portalUrl(slug)), link('View event site', viewCityUrl(slug))),
-    paragraph('Portal updates go to ' + state.me.email + ' in one daily notification per event. Direct emails from the committee arrive separately.', 'helper'),
+    paragraph('When the committee messages you in private chat, we email one summary to ' + state.me.email +
+      ' after the day ends in the event’s time zone. No new messages means no summary. Direct emails arrive separately.', 'helper'),
     selectedRole === 'speaker' ? speakerAlert(workspace) : null,
     existing.length ? panel(selectedRole === 'speaker' ? 'Your sessions' : 'Your application', existing) : null,
     eligible ? panel(info.label + ' information',
@@ -639,7 +673,7 @@ function applicationReview(record) {
     ),
     isSpeaker ? field('Feedback to share on a new decision', 'feedback', { type: 'textarea', maxLength: 2500,
       help: 'The speaker can read this in their portal. It also appears in a decision email.' }) : null,
-    checkbox('Send the decision by email now if the status changes (separate from daily updates)', 'email'),
+    checkbox('Email the decision now if the status changes', 'email'),
     node('div', { className: 'row' },
       button('Save review', { type: 'submit', className: 'button secondary' }),
     )),
@@ -681,7 +715,7 @@ function communicationPanel(workspace) {
     workspace.announcements?.length ? announcementList(workspace.announcements) : empty('No updates were posted that year.'))
   const audiences = Object.keys(roles).filter(role => can(workspace, role) || can(workspace, 'communications'))
   return panel('Message approved participants',
-    paragraph('Approved participants see the update in their portal and get a daily notification. Select the email option to send this update in full now instead.', 'subtle'),
+    paragraph('Approved participants see the update in their portal. Select the email option to send it to them directly.', 'subtle'),
     form(data => action(() => sendBatches({
       slug, edition: workspace.edition,
       role: value(data, 'role'),
@@ -1005,7 +1039,7 @@ async function refresh() {
   content.setAttribute('aria-busy', 'true')
   try {
     const [me, cities] = await Promise.all([api('me'), api('cities')])
-    if (resumeMailbox(me)) return
+    if (resumePortalLink(me)) return
     state.me = me
     state.cities = cities || []
     state.workspace = null

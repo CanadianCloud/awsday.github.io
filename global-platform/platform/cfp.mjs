@@ -72,7 +72,7 @@ function checkForm(body, settings) {
   }
 }
 
-export function createCfp({ store, getCity, getOrganizer, now, auth, mailer, sendMail, portalUrl, participants, isSuspect, digest }) {
+export function createCfp({ store, getCity, getOrganizer, now, auth, mailer, sendMail, portalUrl, participants, isSuspect }) {
   function suspectAnswers(row, settings) {
     const textAnswers = settings.fields.filter(field => ['text', 'long'].includes(field.type))
       .map(field => row.answers?.[field.id]);
@@ -228,9 +228,7 @@ export function createCfp({ store, getCity, getOrganizer, now, auth, mailer, sen
           409, 'Remove the old question and create a new one to change its type or group.');
       }
     }
-    const followup = values => JSON.stringify(values.fields.filter(field => field.scope === 'followup'));
-    await store.write(...guards, { pk, sk: settingsKey, item, version: current.version ?? null },
-      ...(followup(current) !== followup(item) ? [digest.group(city, 'speaker', 'followup')] : []));
+    await store.write(...guards, { pk, sk: settingsKey, item, version: current.version ?? null });
     return { version, ...(token ? { link: portalUrl(slug, 'speaker') + '#late=' + token } : {}) };
   }
 

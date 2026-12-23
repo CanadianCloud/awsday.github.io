@@ -133,7 +133,7 @@ function signForm(copy, { manager, save }) {
   field('Type your full name to sign', 'signature', { required: true, maxLength: 160, autocomplete: 'off' }),
   consent,
   paragraph('This copy will include your name, verified email address and signing time. Both parties can download it.', 'helper'),
-  manager ? paragraph('The participant will get a portal link in their next daily update. The agreement stays private.', 'helper') : null,
+  manager ? paragraph('The agreement stays in the portal. Send a private chat message to let the participant know it’s ready.', 'helper') : null,
   submit(manager ? 'Sign and send to portal' : 'Sign agreement'))
 }
 

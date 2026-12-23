@@ -10,13 +10,8 @@ import { WriteConflict } from './storage.mjs';
 // answers, contract contents or plaintext email addresses go into the queue.
 const GROUPS = 'PORTAL_DIGEST_GROUPS';
 const PENDING = 'PORTAL_DIGEST_PENDING';
-const settle = 10 * 60_000;
 const expiry = at => Math.floor(at / 1000) + 7 * 86400;
 const remove = ({ pk, sk, version }) => ({ pk, sk, version });
-const changed = (a, b, keys) => keys.some(key => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
-const coSpeakers = row => (row.coSpeakers ?? []).filter(co => co.acceptedAt && !co.declinedAt);
-const shared = ['status', 'title', 'name', 'details', 'track', 'slot', 'withdrawnAt'];
-const personal = [...shared, 'feedback', 'assignment', 'sponsorship', 'agreements', 'profile', 'coSpeakers'];
 const testDomain = /(?:@|\.)(?:example\.(?:org|com|net)|example|invalid|test|localhost|simulator\.amazonses\.com)$/i;
 
 function address(value) {
@@ -26,18 +21,13 @@ function address(value) {
   } catch { return null; }
 }
 
-// Resolve against the *current* application and accepted co-speakers. A private
-// conversation belongs only to the applicant, never their co-speakers.
-function recipients(row, kind) {
-  if (!row || row.spam || row.demo || row.synthetic || row.sample || !roles.includes(row.role)) return [];
-  const group = ['announcement', 'instructions', 'followup'].includes(kind);
-  if (group && (row.status !== 'approved' || row.withdrawnAt)) return [];
-  if (kind === 'alert' && row.withdrawnAt) return [];
-  const emails = [row.email];
-  if (row.role === 'speaker' && ['announcement', 'instructions', 'session', 'schedule'].includes(kind)) {
-    emails.push(...coSpeakers(row).map(co => co.email));
-  }
-  return emails.map(address).filter(Boolean);
+// A chat belongs to the applicant. Neither committee contacts nor co-speakers
+// inherit permission to receive that applicant's summary.
+function applicant(row, task) {
+  if (!row || row.spam || row.demo || row.synthetic || row.sample || row.withdrawnAt ||
+      !roles.includes(row.role) || row.role !== task.role) return;
+  const to = address(row.email);
+  if (to && hash(to) === task.target) return to;
 }
 
 function localDate(timeZone) {
@@ -67,42 +57,53 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
     } };
   }
 
-  // Include the returned write in the same transaction as the portal change.
-  // Large role announcements only add one write, even for thousands of people.
-  function group(city, role, kind, only) {
-    return marker(GROUPS, city, role, kind, only ? { only: only.map(email => hash(email.toLowerCase())) } : {});
+  // Commit each marker with the underlying change. In particular the marker
+  // and its reply must agree on the timestamp even at local midnight.
+  function chat(city, row, at) {
+    return marker(PENDING, city, row.role, 'chat',
+      { id: row.id, target: hash(row.email.toLowerCase()) }, Date.parse(at));
   }
 
-  function application(city, row, kind = 'application', to = row.email) {
-    return marker(PENDING, city, row.role, kind, { id: row.id, target: hash(to.toLowerCase()) });
+  function schedule(city, row) {
+    return marker(PENDING, city, row.role, 'schedule', { id: row.id, target: hash(row.email.toLowerCase()) });
   }
 
-  function updates(city, before, after, actor, explicitDecision = false) {
-    const writes = [];
-    if (after.spam) return writes;
-    const schedule = changed(before, after, ['slot']) && after.slot && after.status === 'approved';
-    if (after.email !== actor && !(explicitDecision && before.status !== after.status) && changed(before, after, personal)) {
-      writes.push(application(city, after, schedule ? 'schedule' : 'application'));
+  function inbox(city) {
+    return marker(GROUPS, city, 'mailbox', 'inbox', {});
+  }
+
+  function chatSummary(city, chats, timeZone) {
+    const clock = new Intl.DateTimeFormat('en', {
+      timeZone: timeZone || 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    });
+    const links = ['New messages from the organizing committee. Sign in to read and reply privately.'];
+    for (const role of roles) {
+      const messages = chats.filter(item => item.role === role);
+      if (!messages.length) continue;
+      const count = messages.length;
+      const threads = new Set(messages.map(item => item.id)).size;
+      const label = role[0].toUpperCase() + role.slice(1);
+      links.push(label + ' · ' + count + ' new message' + (count === 1 ? '' : 's') +
+        (threads > 1 ? ' in ' + threads + ' chats' : '') + '\nLatest on ' + clock.format(messages.at(-1).at) +
+        '\n' + portalUrl(city.slug, role) + '#chat');
     }
-    if (after.role === 'speaker' && changed(before, after, shared)) {
-      for (const co of coSpeakers(after)) {
-        if (co.email !== actor) writes.push(application(city, after, schedule ? 'schedule' : 'session', co.email));
-      }
-    }
-    return writes;
-  }
-
-  function settings(city, before, after) {
-    if (!before) return [];
-    const logistics = after.published && changed(before, after, ['startDate', 'endDate', 'timezone', 'venue', 'address', 'mapUrl']);
-    return roles.filter(role => logistics || changed(before.roleInfo ?? {}, after.roleInfo ?? {}, [role]))
-      .map(role => group(city, role, 'instructions'));
+    return links;
   }
 
   async function discard(items) {
     for (let i = 0; i < items.length; i += 90) {
       await store.write(...items.slice(i, i + 90).map(remove));
     }
+  }
+
+  // The sent reservation and the first batch of deletes commit together.
+  // If cleanup of a longer conversation is interrupted, the receipt keeps
+  // the remaining immutable keys out of all subsequent daily summaries.
+  async function finishCleanup(receipt) {
+    for (let i = 0; i < receipt.keys.length; i += 90) {
+      await store.write(...receipt.keys.slice(i, i + 90).map(sk => ({ pk: PENDING, sk })));
+    }
+    await store.write(remove(receipt));
   }
 
   // Look up the current team again on every attempt, including next-day
@@ -141,70 +142,69 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
           await discard(markers);
           continue;
         }
+        const receipts = markers.filter(t => t.kind === 'cleanup');
+        const delivered = new Set(receipts.flatMap(t => t.keys));
+        for (const receipt of receipts) await finishCleanup(receipt);
         const saved = await store.get(pk, 'EVENT');
-        // A city can receive mail before the owner creates the first event.
-        const tasks = saved ? markers : markers.filter(t => t.role === 'mailbox');
-        if (!tasks.length) continue;
         const dateAt = localDate(saved?.event.timezone);
-        const day = dateAt(now());
+        const day = dateAt(start);
+        // An inbox alert can still run on the first tick. Only summarize a
+        // completed local day, including on short or long daylight-saving days.
+        // Legacy generic markers cannot reliably distinguish chat from edits.
+        const tasks = [];
+        const stale = [];
+        for (const task of markers) {
+          if (task.kind === 'cleanup' || delivered.has(task.sk)) continue;
+          if (task.expiresAt <= start / 1000) stale.push(task);
+          else if (task.role === 'mailbox' && task.kind === 'inbox') tasks.push(task);
+          else if (task.pk !== PENDING || !['chat', 'schedule'].includes(task.kind)) stale.push(task);
+          else if (saved && dateAt(task.at) < day) tasks.push(task);
+        }
+        if (stale.length) await discard(stale);
+        const activeChats = new Set(tasks.filter(t => t.kind === 'chat').map(t => t.id));
+        // A time change alone never sends a message. Only attach calendars
+        // to a summary with new replies, never to an unrelated inbox alert.
+        const ready = tasks.filter(t => t.kind !== 'schedule' || activeChats.has(t.id));
+        if (!ready.length) continue;
         const prefix = 'DIGEST#' + day + '#';
         const claimed = new Set((await store.list(pk, prefix)).map(item => item.sk));
         // Don't reload an entire city's applications every five minutes just
         // to wait for tomorrow. Read individual records for small queues.
-        const pending = tasks.filter(t => t.pk === GROUPS || !claimed.has(prefix + t.target));
+        const pending = ready.filter(t => t.pk === GROUPS || !claimed.has(prefix + t.target));
         if (!pending.length) {
-          stats.deferred += new Set(tasks.map(t => t.target)).size;
+          stats.deferred += new Set(ready.map(t => t.target)).size;
           continue;
         }
         const team = pending.some(t => t.role === 'mailbox') ? await mailboxRecipients(city) : new Map();
         const participants = pending.filter(t => t.role !== 'mailbox');
         const ids = new Set(participants.filter(t => t.id).map(t => t.id));
-        const fanout = participants.some(t => t.pk === GROUPS);
         const [prefs, program] = pending.some(t => t.kind === 'schedule')
           ? await Promise.all([store.get(pk, 'DESK'), store.get(pk, 'PROGRAM')]) : [];
-        const records = fanout || ids.size > 15
+        const records = ids.size > 15
           ? await store.list(pk, 'APPLICATION#')
           : (await Promise.all([...ids].map(id => store.get(pk, 'APPLICATION#' + id)))).filter(Boolean);
         const apps = new Map(records.map(row => [row.id, row]));
         const recipientsByHash = new Map();
         const deferred = new Set();
-        const stale = [];
+        const revoked = [];
         function collect(task) {
           if (claimed.has(prefix + task.target)) { deferred.add(task.target); return; }
           const row = apps.get(task.id);
-          const to = task.role === 'mailbox' ? team.get(task.target)?.to :
-            row?.role === task.role && recipients(row, task.kind).find(email => hash(email) === task.target);
-          if (!to) { stale.push(task); return; }
+          const to = task.role === 'mailbox' ? team.get(task.target)?.to : applicant(row, task);
+          if (!to) { revoked.push(task); return; }
           if (!recipientsByHash.has(task.target)) recipientsByHash.set(task.target, { to, items: [] });
           recipientsByHash.get(task.target).items.push(task);
         }
-        for (const task of tasks) {
-          if (task.expiresAt <= start / 1000) { stale.push(task); continue; }
+        for (const task of ready) {
           if (task.pk === PENDING) { collect(task); continue; }
-          // A cursor and the newly queued recipients commit together. A worker
-          // timeout never leaves part of a large group silently unqueued.
-          const audience = new Map();
-          if (task.role === 'mailbox') {
-            for (const target of team.keys()) {
-              if (!task.cursor || target > task.cursor) audience.set(target, null);
-            }
-          } else {
-            for (const row of records) {
-              if (row.role !== task.role) continue;
-              for (const email of recipients(row, task.kind)) {
-                const target = hash(email);
-                if ((!task.only || task.only.includes(target)) && (!task.cursor || target > task.cursor)) {
-                  audience.set(target, row.id);
-                }
-              }
-            }
-          }
-          const targets = [...audience.keys()].sort();
+          // Only incoming committee mail needs a group fan-out. Save the cursor
+          // atomically with each page so a timeout can resume safely.
+          const targets = [...team.keys()].filter(target => !task.cursor || target > task.cursor).sort();
           let source = task;
           for (let i = 0; i < Math.max(1, targets.length) && timeLeft(); i += 90) {
             const page = targets.slice(i, i + 90);
             const writes = page.map(target => marker(PENDING, city, task.role, task.kind,
-              { id: audience.get(target), target }, task.at));
+              { target }, task.at));
             const next = i + page.length < targets.length
               ? { ...source, cursor: page.at(-1), version: randomUUID() } : undefined;
             await store.write(checkVersion(city), ...writes, { ...remove(source), item: next });
@@ -212,35 +212,36 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
             source = next;
           }
         }
-        if (stale.length) await discard(stale);
+        if (revoked.length) await discard(revoked);
         stats.deferred += deferred.size;
         for (const [target, { to, items }] of recipientsByHash) {
           if (!timeLeft() || stats.sent + stats.failed >= limit || dateAt(now()) !== day) break;
           const sk = prefix + target;
           const inbox = items.some(task => task.role === 'mailbox');
-          if (!inbox && !items.some(task => task.at + settle <= start)) { stats.deferred++; continue; }
-          const byRole = new Map(items.filter(task => task.role !== 'mailbox').map(task => [task.role, apps.get(task.id)]));
-          const sessions = saved && prefs?.calendar ? [...new Set(items.filter(t => t.kind === 'schedule')
-            .map(t => apps.get(t.id)).filter(row => row.slot && !row.withdrawnAt && row.status === 'approved'))] : [];
-          const links = [...byRole.keys()].map(role => role[0].toUpperCase() + role.slice(1) + ' portal\n' + portalUrl(city.slug, role));
+          const chats = items.filter(t => t.kind === 'chat');
+          if (!inbox && !chats.length) continue;
+          const sessions = chats.length && prefs?.calendar ? [...new Set(items.filter(t => t.kind === 'schedule')
+            .map(t => apps.get(t.id)).filter(row => row.role === 'speaker' && row.slot && row.status === 'approved'))] : [];
+          const links = chats.length ? chatSummary(city, chats, saved.event.timezone) : [];
           if (inbox) {
             const url = new URL(portalUrl(city.slug));
             url.searchParams.set('tab', 'mailbox');
             links.unshift('New email in your shared committee inbox. Sign in to read it.\n' + url.href);
           }
-          const subject = !inbox ? 'Portal updates' : byRole.size ? 'New mail and portal updates' : 'New committee mail';
+          const subject = !inbox ? 'Daily chat summary' : chats.length ? 'Committee mail and daily chat summary' : 'New committee mail';
           const message = {
             from: cityMailAddress(city.slug) || undefined, to,
             subject: 'AWS Day ' + city.name.replace(/[\r\n]/g, ' ') + ' • ' + subject,
-            body: [...(byRole.size ? ['Your event portal has updates. Sign in to read them privately.'] : []), ...links,
-              'We combine updates for this event into one notification per day.'].join('\n\n'),
+            body: links.join('\n\n'),
             calendar: calendar(sessions, saved?.event, pk, now()),
           };
           const version = randomUUID();
           const reservation = { version, expiresAt: expiry(start), status: 'sending' };
           // Reserve before contacting SES. Simultaneous workers and ambiguous
           // timeouts cannot re-send today. Failed attempts remain queued.
-          const guards = [...byRole.values()].map(checkVersion);
+          const applications = new Set(chats.map(task => apps.get(task.id)));
+          const appGuards = [...applications].map(checkVersion);
+          const guards = [];
           if (inbox && team.get(target).member.role === 'organizer') guards.push(checkVersion(team.get(target).member));
           // PROGRAM changes with every managed slot or approved co-speaker
           // change. Guarding it keeps multi-session calendars in one snapshot.
@@ -248,7 +249,11 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
             { pk, sk: 'PROGRAM', version: program?.version ?? null, check: true });
           try {
             const eventGuard = saved ? checkVersion(saved) : { pk, sk: 'EVENT', version: null, check: true };
-            await store.write(checkVersion(city), eventGuard, checkVersion(items[0]), ...guards,
+            // Very large calls can allow 100+ proposals per person. Validate
+            // overflow in bounded batches before the final reservation. The
+            // immutable application IDs already bind every chat to this email.
+            while (appGuards.length > 90) await store.write(...appGuards.splice(0, 90));
+            await store.write(checkVersion(city), eventGuard, checkVersion(items[0]), ...appGuards, ...guards,
               { pk, sk, version: null, item: reservation });
           } catch (error) {
             if (!(error instanceof WriteConflict)) throw error;
@@ -264,8 +269,11 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
             reservation.status = 'failed';
           }
           const done = reservation.status === 'sent' ? items : [];
-          await store.write({ pk, sk, version, item: reservation }, ...done.slice(0, 90).map(remove));
-          if (done.length > 90) await discard(done.slice(90));
+          const cleanup = done.length > 90 ? marker(PENDING, city, 'system', 'cleanup',
+            { keys: done.slice(90).map(t => t.sk) }, start) : null;
+          await store.write({ pk, sk, version, item: reservation }, ...done.slice(0, 90).map(remove),
+            ...(cleanup ? [cleanup] : []));
+          if (cleanup) await finishCleanup({ pk: PENDING, sk: cleanup.sk, ...cleanup.item });
         }
       } catch (error) {
         // A concurrent edit or rollover must not block delivery to other cities.
@@ -274,5 +282,5 @@ export function createDigests({ store, mailer, now = () => new Date(), portalUrl
     }
     return stats;
   }
-  return { group, application, updates, settings, flush };
+  return { inbox, chat, schedule, flush };
 }

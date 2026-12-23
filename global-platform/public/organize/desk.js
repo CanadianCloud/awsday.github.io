@@ -53,7 +53,7 @@ export function bulkControl({ workspace, records, api, action, refresh, notify }
       notify(success + ' decisions saved.' + (failed.length ? ' Check these proposals. ' + failed.join(' · ') : ''), !!failed.length)
     }), field('Bulk decision', 'decision', { type: 'select', items: statuses, value: 'shortlisted' }),
     field('Feedback for the selected speakers', 'bulkFeedback', { maxLength: 2500, type: 'textarea' }),
-    checkbox('Send full decision emails now, separately from daily updates', 'mail'), submit('Apply decisions'), errors))
+    checkbox('Send full decision emails now', 'mail'), submit('Apply decisions'), errors))
 }
 
 export function editProposal({ workspace, record, api, action, refresh, notify }) {
@@ -128,7 +128,7 @@ export function deskPanel(options) {
       templates:Object.fromEntries(fields.map(id=>[id,value(data,id)])),
     }), async () => { await refresh(); notify('Speaker communication settings saved.') }),
     field('Alert for all speakers who have submitted', 'alert', { value:prefs.alert, type:'textarea', maxLength:1000 }),
-    checkbox('Attach a calendar file to daily updates for new or changed time slots', 'calendar', prefs.calendar),
+    checkbox('Include new or changed time slots from the last seven days in the next chat summary as a calendar file', 'calendar', prefs.calendar),
     help('Use {name}, {title} and {event} in the messages below. Feedback and a portal link are appended when you choose to email a decision.'),
     fields.map(key=>field(key[0].toUpperCase()+key.slice(1)+' message',key,{ type:'textarea', value:prefs.templates[key], maxLength:3000 })),
     submit('Save communication settings'))) : null,

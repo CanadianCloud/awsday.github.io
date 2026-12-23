@@ -131,8 +131,14 @@ test('live room links, public edits, calendar attachments and change tracking sh
   const scheduled=await owner('participant',{slug,id,version:profile.version,action:'scheduleSpeaker',date:event.startDate,start:'10:00',end:'10:45',room:'Stage',color:'#ff8000',recordingUrl:'https://example.org/replay'});
   assert.equal(scheduled.emailSent,undefined);
   assert.equal((await service.digest.flush()).sent,0);
-  advance(10 * 60_000);
+  advance(24 * 60 * 60_000);
+  assert.equal((await service.digest.flush()).sent,0, 'Changed time slots alone do not send a summary');
+  await owner('message', { slug, id, message: 'Please confirm the timing in private.' });
+  assert.equal((await service.digest.flush()).sent,0);
+  advance(24 * 60 * 60_000);
   assert.equal((await service.digest.flush()).sent,1);
+  assert.match(mail.at(-1).body, /Speaker · 1 new message/);
+  assert.doesNotMatch(mail.at(-1).body, /confirm the timing/);
   assert.match(mail.at(-1).calendar,/DTSTART:20280803T140000Z/);
   await manage(owner,scheduled,{action:'content',...proposal,title:'Better title',name:'Miriam',bio:'Updated biography'});
   const route=createHttpHandler({service});

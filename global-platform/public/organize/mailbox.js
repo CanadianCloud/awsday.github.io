@@ -474,7 +474,7 @@ export function mailboxPanel({ workspace, api }) {
     })
     replace(mast(item ? 'Edit draft' : draft?.replyTo ? 'Reply' : 'New email', back()),
       draft?.replyTo ? stack(row(review), context) : null,
-      helper('This sends a separate email from the committee. Portal updates are summarized once a day.'), editor)
+      helper('This sends a direct email from the committee, separate from private chat.'), editor)
   }
 
   function modify(item, action, extra = {}) {
