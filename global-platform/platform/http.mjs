@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { providerFor } from './event-links.mjs';
 import { citySlug } from './event.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -55,10 +56,8 @@ function secureUrl(value) {
 function rsvpFor(value) {
   const parsed = secureUrl(value);
   if (!parsed) return null;
-  const hostMatches = host => parsed.hostname === host || parsed.hostname.endsWith('.' + host);
-  if (hostMatches('luma.com') || hostMatches('lu.ma')) return { url: parsed.href, label: 'RSVP on Luma' };
-  if (hostMatches('meetup.com')) return { url: parsed.href, label: 'RSVP on Meetup' };
-  return null;
+  const provider = providerFor(parsed.href);
+  return provider ? { url: parsed.href, label: 'RSVP on ' + provider } : null;
 }
 
 function mapLinks(event, city) {
@@ -293,17 +292,35 @@ function renderApplications(open, origin, slug) {
     cards + '</ul></section>' : '';
 }
 
-function renderMeetups(items) {
-  if (!items.length) return '';
-  const cards = items.map(item => '<li><h3>' + escapeHtml(item.title) + '</h3><p>' +
-    escapeHtml([item.past && 'Past meetup', item.start.replace('T', ' '), '–', item.end.replace('T', ' '), item.timezone].filter(Boolean).join(' ')) +
-    '</p><p>' + escapeHtml(item.venue) + '</p><p>' + escapeHtml(item.notes) + '</p>' +
-    item.sessions.map(t => '<p>' + escapeHtml(t.title + ' · ' + t.speaker) + '</p>').join('') +
-    (secureUrl(item.url) ? '<a href="' + escapeHtml(item.url) + '" rel="noopener noreferrer">Meetup details</a>' : '') + '</li>');
-  return '<section class="section content" id="meetups"><h2>Community meetups</h2><ul class="applications">' + cards.join('') + '</ul></section>';
+function renderMeetups(plan) {
+  if (!plan?.links?.length && !plan?.items?.length) return '';
+  const zone = plan.timezone || 'UTC';
+  const dates = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: zone });
+  const days = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const times = new Intl.DateTimeFormat('en', { weekday: 'short', hour: 'numeric', minute: '2-digit',
+    timeZone: zone, timeZoneName: 'short' });
+  const years = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: zone });
+  const cards = plan.items.map(item => {
+    const button = rsvpFor(item.url);
+    if (!button) return '';
+    const date = item.allDay ? days.format(Date.parse(item.allDay)) : dates.format(item.startAt);
+    const time = item.allDay ? 'All day · ' + item.allDay.slice(0, 4) : times.format(item.startAt) + ' · ' + years.format(item.startAt);
+    return '<li><time datetime="' + (item.allDay || new Date(item.startAt).toISOString()) + '">' + escapeHtml(date) +
+      '</time><div><h3>' + escapeHtml(item.title) + '</h3><p>' + escapeHtml(time) + '</p></div>' +
+      '<a href="' + escapeHtml(button.url) + '" rel="noopener noreferrer" aria-label="' +
+      escapeHtml(button.label + ' for ' + item.title) + '">' + escapeHtml(button.label) + ' ↗</a></li>';
+  }).filter(Boolean);
+  const list = rows => '<ol class="community-list">' + rows.join('') + '</ol>';
+  const links = plan.links.filter(link => providerFor(link.url)).map(link =>
+    '<a rel="noopener noreferrer" href="' + escapeHtml(link.url) + '">' +
+      escapeHtml(link.label || 'View events on ' + link.provider) + ' ↗</a>').join('');
+  return '<section class="section content community" id="meetups"><h2>Community events</h2>' +
+    (cards.length ? list(cards.slice(0, 5)) : '<p>Find the next user group event on the organizer’s page.</p>') +
+    (cards.length > 5 ? '<details><summary>Show ' + (cards.length - 5) + ' more</summary>' + list(cards.slice(5)) + '</details>' : '') +
+    '<div class="community-links">' + links + '</div></section>';
 }
 
-function renderCity({ city, event, archives = [], meetups = [] }, { publicDomain, origin, canonical, base, year }) {
+function renderCity({ city, event, archives = [], meetups = null }, { publicDomain, origin, canonical, base, year }) {
   const srcFor = media => media.host === city.slug + '.' + publicDomain && photoPath.test(media.pathname)
     ? base + media.pathname.slice(1) : media.href;
   const title = event.title || 'AWS Community Day ' + city.name;
@@ -322,7 +339,8 @@ function renderCity({ city, event, archives = [], meetups = [] }, { publicDomain
   const portal = escapeHtml(workspaceUrl(origin, city.slug));
   const rsvpButton = rsvp ? '<a class="button" rel="noopener noreferrer" href="' + escapeHtml(rsvp.url) + '">' +
     rsvp.label + ' <span aria-hidden="true">→</span></a>' : '';
-  const nav = [[schedule, 'schedule', 'Schedule'], [speakers, 'speakers', 'Speakers'], [venue, 'venue', 'Venue'],
+  const community = renderMeetups(meetups);
+  const nav = [[community, 'meetups', 'Community events'], [schedule, 'schedule', 'Schedule'], [speakers, 'speakers', 'Speakers'], [venue, 'venue', 'Venue'],
     [sponsors, 'sponsors', 'Sponsors'], [photos, 'photos', 'Photos'], [participation, 'get-involved', 'Get involved']]
     .filter(([content]) => Boolean(content))
     .map(([, target, text]) => '<a href="#' + target + '">' + text + '</a>').join('');
@@ -347,7 +365,7 @@ function renderCity({ city, event, archives = [], meetups = [] }, { publicDomain
     (tagline ? '<p class="hero-summary">' + escapeHtml(tagline) + '</p>' : '') +
     (facts ? '<ul class="event-facts">' + facts + '</ul>' : '') + rsvpButton + '</div></section>' +
     (schedule && !year ? '<div class="content"><a class="button" href="' + base + 'attend/">Open attendee schedule</a></div>' : '') +
-    schedule + speakers + venue + sponsors + photos + participation + renderMeetups(meetups) + '</main>' +
+    schedule + speakers + venue + sponsors + photos + participation + community + '</main>' +
     '<footer class="footer content">' + archiveLinks(city, archives, base, year) +
     '<p>Built by the community, for the community.</p><div>' +
     '<a href="' + escapeHtml(origin) + '/">' + escapeHtml(publicDomain) +
@@ -460,7 +478,7 @@ export function createHttpHandler({
     }
     if (!published || (!year && path !== '/')) return notFound(origin, headOnly, !year && !published);
     const canonical = 'https://' + slug + '.' + publicDomain + '/' + (year ? 'past-events/' + year + '/' : '');
-    const meetups = !year && published.event.published && service.meetups ? await service.meetups(slug) : [];
+    const meetups = !year && service.meetups ? await service.meetups(slug) : null;
     return renderHtml(renderCity({ ...published, meetups }, { publicDomain, origin, canonical, base, year }), { headOnly });
   };
 }

@@ -294,7 +294,7 @@ export function eventEditor(city, event, save, allowedRoles, upload) {
   const logistics = node('fieldset', { className: 'stack', id: 'edit-logistics' },
     node('legend', {}, 'Tickets and location'),
     visibility('rsvp', settings),
-    field('RSVP link', 'rsvpUrl', { type: 'url', value: settings.rsvpUrl, help: 'Use your event’s Luma or Meetup link.', maxLength: 700, full: true }),
+    field('RSVP link', 'rsvpUrl', { type: 'url', value: settings.rsvpUrl, help: 'Paste your Community Day registration page. RSVPs and tickets stay on Luma, Meetup, Eventbrite, Humanitix or another supported platform.', maxLength: 700, full: true }),
     visibility('venue', settings),
     node('div', { className: 'fields two' },
       field('Venue name', 'venue', { value: settings.venue, maxLength: 160 }),

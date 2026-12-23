@@ -27,7 +27,7 @@ A published city with a visible agenda links to `https://<city>.awsday.org/atten
 
 With feedback enabled, print room or session QR codes and review results by session or pseudonymous browser ID. The most recent rating for a session from that browser counts. Clearing device data can reset the ID. Results can be exported as CSV.
 
-Use **Feeds and embeds** for the iframe and public schedule files in JSON, XML, text and iCalendar. Use the print view and choose **Save as PDF** in the browser. For recurring events use **Meetups** to set up dates and associate talks.
+Use **Feeds and embeds** for the iframe and public schedule files in JSON, XML, text and iCalendar. Use the print view and choose **Save as PDF** in the browser. For local user group events, connect a public calendar under **Community events**. Edit dates and speaker details on the original platform.
 
 ## Speaker accounts and exports
 
@@ -39,7 +39,7 @@ Use CSV downloads for spreadsheets, the attachment ZIP for submitted files and *
 
 - Each speaker has one autosaved draft per event edition. Unsubmitted drafts expire after 30 days of inactivity. Temporary uploads expire 30 days after upload.
 - A form can have 30 extra questions and up to 10 co-speakers per proposal. New files can total 3 MB per save. File downloads require application access.
-- A meetup series can add 24 dates at once and hold 120 dates per edition. Large review views load in multiple requests. A change during loading can require a refresh. Database, email and browser capacity still apply.
+- Each city can connect up to six event sources. The number of upcoming dates depends on what the provider publishes. Large review views load in multiple requests. A change during loading can require a refresh. Database, email and browser capacity still apply.
 - Group sends process batches of 15. Check the log before retrying uncertain delivery. Keep the original event record when investigating a failed send.
 
 ## Optional sign-in providers for platform operators

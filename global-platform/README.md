@@ -8,9 +8,10 @@ See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluatio
 
 1. [Request a city address](https://awsday.org/organize/?request=1). Sign in with an email code and provide the user group link and leadership evidence. Both organizer sites direct new requests to this one registry. Pending and approved city addresses are protected.
 2. A platform administrator [reviews the request](https://awsday.org/organize/?admin=1). Approval creates the city and a public coming-soon page together. The owner receives an email with the website address and a link to the editor. Reviewers can retry a failed welcome from the reviewed list. Toronto, Victoria and Vancouver retain their existing Canadian sites until first publication.
-3. Set up the event using the web editor. Add the date, time zone, venue and map, Luma or Meetup RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
+3. Set up the event using the web editor. Add the date, time zone, venue and map, external RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
 4. Review volunteer signups, sponsorship interest and session proposals. Publish role-specific instructions and announcements for approved participants. Optionally email the approved members of that role and share a volunteer group-chat link.
 5. Use the role tabs to invite speakers, review sponsor profiles and assign volunteers. Open **Committee** for the shared plan.
+6. Connect the public calendars you use throughout the year in **Community events**.
 
 ### After applications arrive
 
@@ -81,3 +82,34 @@ For browser workflows, set `AWS_DAY_PLAYWRIGHT_MODULE` to an installed Playwrigh
 Follow the [AWS deployment instructions](infra/README.md) to stage the application and verify domain and SES readiness before switching traffic. The canonical site is `https://awsday.org`, with published cities under `https://<city>.awsday.org`.
 
 The apex and `www` hosts on `awsday.ca`, `awsdays.com` and `awsday.net` redirect to the canonical hostname. Existing city subdomains on `awsday.ca` have independent DNS records and retain their event pages and archives. Email DNS records remain in place for `info@awsday.ca`.
+
+## Community events
+
+In **Community events**, paste a public calendar or organizer URL and choose **Add source**. Review the imported dates, hide any unwanted listings and choose **Show on city page**. Each connected page also has a direct link. If a group publishes unrelated events, set a case-insensitive title filter before adding the source. You can add up to six sources. New sources go live immediately when this section is already visible.
+
+- **Luma** accepts a calendar such as [AWS Vancouver](https://luma.com/awsvan) or its [calendar subscription](https://help.luma.com/p/ical-syncing). A public page lookup resolves the calendar ID once. If Luma changes its page layout, use the calendar's iCal link. Personal subscription links are excluded.
+- **Meetup** accepts a group such as [Vancouver AWS User Group](https://www.meetup.com/vanawsug/). The integration reads the [group events feed](https://help.meetup.com/hc/en-us/articles/39237118960013-Exporting-an-event-to-your-calendar). It never requests the separate RSVP feed. A provider can limit the dates exposed.
+- **Eventbrite** accepts a public organizer profile with an address containing /o/. This adds a profile link. Automatic listings require the platform administrator to configure access for that city and organizer.
+- **Other supported providers** include Humanitix, Ticket Tailor, Partiful, AWS User Groups, Bevy, pretix, Zeffy, Peatix, connpass and Doorkeeper. These display links only.
+
+Use the individual registration page under **Event website → RSVP link** for the annual Community Day. All registrations, attendance counts and ticketing stay on the external service. The city page suppresses an imported registration link matching the annual one, even during a hidden RSVP window. Hide cross-posts that use different links if needed.
+
+Calendars appear on the current city page, including while the next Community Day is being planned. They carry over by city and stay off archived pages. Former manual meetup dates are retained for reference in their original edition. They are no longer public. Removing a source affects only AWS Day.
+
+### Refresh and operational limits
+
+The private schedule checks for due cities every five minutes and processes up to eight per run. Enabled calendars normally refresh hourly. A provider failure retries after 15 minutes. The last good upcoming listings expire after 24 hours without a successful refresh. A valid empty calendar removes its old listings. Source links remain available. Public page requests read cached listings without contacting providers. Local preview supports **Refresh now**.
+
+Each source keeps up to 150 upcoming occurrences within a 47,000-byte cache. Listings are ordered by start and rendered in the city's event time zone, with UTC as the fallback. The integration uses the individual occurrences supplied by the feed. It does not expand recurrence rules, download attendee lists or infer RSVP counts. A provider may publish fewer than a full year of dates.
+
+### Optional Eventbrite setup
+
+Use the [official Eventbrite API](https://www.eventbrite.com/platform/new/api/) with an authorized organization token. An organizer profile ID and the organization's ID are distinct. Keep credentials out of source code and the organizer form.
+
+In the deployment region, store a secret named awsday-global/calendar/eventbrite or a versioned name with a hyphen suffix. Its **connections** field must be a JSON-encoded string mapping each city slug and organizer ID to that organization's ID and token. After decoding the field, a single entry has this shape.
+
+~~~json
+{"vancouver/12345":{"organizationId":"67890","token":"REDACTED"}}
+~~~
+
+Set the optional CloudFormation parameter EventbriteSecretName to the name of that secret. The repository deployment wrapper also accepts AWS_DAY_EVENTBRITE_SECRET_NAME. CloudFormation resolves the field for the web function. Use a new versioned name on rotation and update the stack so the function receives the new value. Omit the parameter on first deployment for organizer links only. Use an empty value to turn off an existing binding. The Lambda environment size limit makes this an option for a small number of authorized accounts. A self-service OAuth connection flow is outside this release.

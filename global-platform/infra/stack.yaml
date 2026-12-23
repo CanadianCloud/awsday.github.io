@@ -30,6 +30,11 @@ Parameters:
     Type: String
     Default: ''
     Description: Reviewer notified of new city requests and granted platform review access
+  EventbriteSecretName:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|awsday-global/calendar/eventbrite(-[A-Za-z0-9][A-Za-z0-9_-]{0,62})?)'
+    Description: Optional city and organizer bindings in Secrets Manager for public Eventbrite listings.
   GoogleOAuthSecretName:
     Type: String
     Default: ''
@@ -52,6 +57,7 @@ Conditions:
   ReceiveCityMail: !Not [!Equals [!Ref MailRuleSet, '']]
   CustomDomains: !Not [!Equals [!Ref CertificateArn, '']]
   ServeCa: !Equals [!Ref IncludeCaAlias, 'true']
+  EventbriteSync: !Not [!Equals [!Ref EventbriteSecretName, '']]
   GoogleSignIn: !Not [!Equals [!Ref GoogleOAuthSecretName, '']]
   MicrosoftSignIn: !Not [!Equals [!Ref MicrosoftOAuthSecretName, '']]
 Resources:
@@ -163,6 +169,10 @@ Resources:
           PLATFORM_LOGIN_SECRET: !Sub '{{resolve:secretsmanager:${LoginSecret}:SecretString}}'
           PLATFORM_ORIGIN_SECRET: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
           PLATFORM_STAGE_HOST: auto
+          PLATFORM_EVENTBRITE_CONNECTIONS: !If
+            - EventbriteSync
+            - !Sub '{{resolve:secretsmanager:${EventbriteSecretName}:SecretString:connections}}'
+            - !Ref AWS::NoValue
           PLATFORM_GOOGLE_CLIENT_ID: !If
             - GoogleSignIn
             - !Sub '{{resolve:secretsmanager:${GoogleOAuthSecretName}:SecretString:clientId}}'
@@ -319,6 +329,23 @@ Resources:
           PLATFORM_MAIL_FROM: !Ref MailFrom
           PLATFORM_MAIL_BUCKET: !Ref MailBucket
           PLATFORM_MASTER_ADMIN_EMAIL: !Ref MasterAdminEmail
+  CalendarTimer:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Id: CommunityCalendars
+          Arn: !GetAtt Web.Arn
+          Input: '{"operation":"syncCommunityCalendars"}'
+  AllowCalendarTimer:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Web
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CalendarTimer.Arn
+      SourceAccount: !Ref AWS::AccountId
   MailTimer:
     Type: AWS::Events::Rule
     Properties:

@@ -16,6 +16,7 @@ import { createEvaluations } from './evaluations.mjs';
 import { createDesk, isSuspect, conflicted, historyWrite } from './desk.mjs';
 import { createLibrary } from './library.mjs';
 import { createExports } from './exports.mjs';
+import { eventbriteCredentials } from './calendar-sources.mjs';
 import { createMeetups } from './meetups.mjs';
 import { createDemo } from './demo.mjs';
 import { createMailbox } from './mailbox.mjs';
@@ -99,7 +100,7 @@ function groupPage(value) {
   throw new Problem(400, 'Enter a valid HTTPS URL for your user group.');
 }
 
-export function createService({ store, mailer, mailObjects, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail, federationConfig, now = () => new Date() }) {
+export function createService({ store, mailer, mailObjects, calendarFetch, calendarCredentials, admins = [], masterAdminEmail, loginSecret, secureCookies = true, publicDomain = 'awsday.org', reviewEmail, federationConfig, now = () => new Date() }) {
   const reviewer = reviewEmail ? emailAddress(reviewEmail) : '';
   const auth = createAuth({ store, mailer, admins: reviewer ? [...admins, reviewer] : admins, masterAdminEmail, loginSecret, secureCookies });
   if (!/^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]+$/i.test(publicDomain)) {
@@ -130,7 +131,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
   const federation = createFederation({ ...common, config: federationConfig });
   const { sendMail, desk, deskView, decisionMail } = createDesk({ ...common, review });
   const exports = createExports({ ...common, sendMail });
-  const meetups = createMeetups(common);
+  const meetups = createMeetups({ ...common, fetcher: calendarFetch, credentials: calendarCredentials });
   const demo = createDemo(common);
   const participants = createParticipants({ ...common, sendMail, exports });
   const cfp = createCfp({ ...common, participants, apply, sendMail, isSuspect });
@@ -762,7 +763,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
   }
 
   return { handle, mailbox, digest, mailFiles, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto,
-    attendeeRoute: attendees.route, meetups: meetups.publicList };
+    attendeeRoute: attendees.route, meetups: meetups.publicList, syncCalendars: meetups.syncDue };
 }
 
 export async function createAwsService(env = process.env) {
@@ -772,6 +773,7 @@ export async function createAwsService(env = process.env) {
   const [store, mailer, mailObjects] = await Promise.all([createDynamoStore(table), createSesMailer(fromEmail),
     createMailBucket(env.PLATFORM_MAIL_BUCKET)]);
   const admins = (env.PLATFORM_ADMIN_EMAILS ?? '').split(',').map((value) => value.trim()).filter(Boolean);
-  return createService({ store, mailer, mailObjects, admins, loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN,
+  return createService({ store, mailer, mailObjects, admins,
+    calendarCredentials: eventbriteCredentials(env.PLATFORM_EVENTBRITE_CONNECTIONS), loginSecret: env.PLATFORM_LOGIN_SECRET, publicDomain: env.PLATFORM_PUBLIC_DOMAIN,
     reviewEmail: env.PLATFORM_REVIEW_EMAIL, masterAdminEmail: env.PLATFORM_MASTER_ADMIN_EMAIL });
 }

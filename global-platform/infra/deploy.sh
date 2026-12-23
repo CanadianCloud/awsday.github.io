@@ -18,6 +18,9 @@ fi
 if [[ ${AWS_DAY_MASTER_ADMIN_EMAIL+x} ]]; then
   optional_params+=("MasterAdminEmail=$AWS_DAY_MASTER_ADMIN_EMAIL")
 fi
+if [[ ${AWS_DAY_EVENTBRITE_SECRET_NAME+x} ]]; then
+  optional_params+=("EventbriteSecretName=$AWS_DAY_EVENTBRITE_SECRET_NAME")
+fi
 if [[ ${AWS_DAY_GOOGLE_OAUTH_SECRET_NAME+x} ]]; then
   if [[ ! $AWS_DAY_GOOGLE_OAUTH_SECRET_NAME =~ ^(awsday-global/oauth/google(-[A-Za-z0-9][A-Za-z0-9_-]{0,62})?)?$ ]]; then
     echo 'Set AWS_DAY_GOOGLE_OAUTH_SECRET_NAME to the Google secret name or an empty string.' >&2

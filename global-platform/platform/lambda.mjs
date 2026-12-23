@@ -28,6 +28,9 @@ export async function handleInvocation(event, getService) {
   // Only an IAM-authorized direct Invoke can supply this exact envelope.
   // Function URL and API Gateway events always carry HTTP metadata. Never
   // extract an internal operation from the request body, headers or query.
+  if (event?.operation === 'syncCommunityCalendars' && Object.keys(event).length === 1) {
+    return (await getService()).syncCalendars();
+  }
   if (event?.operation === 'registerApprovedCity' || event?.operation === 'publishGitHub') {
     if (Object.keys(event).length !== 2 || !Object.hasOwn(event, 'operation') || !Object.hasOwn(event, 'params')) {
       return { error: { status: 400, code: 'invalid_input', message: 'Invalid registration event.' } };

@@ -1,3 +1,5 @@
+import { providerFor } from './event-links.mjs';
+
 export const roles = ['volunteer', 'sponsor', 'speaker'];
 const sectionNames = ['summary', 'dates', 'rsvp', 'venue', 'schedule', 'speakers', 'sponsors', 'photos', ...roles];
 
@@ -65,17 +67,17 @@ export function applicationRole(value) {
   return value;
 }
 
-function link(value, label, hosts) {
+function link(value, label, registration = false) {
   const raw = text(value, label, 700);
   if (!raw) return '';
   try {
     const url = new URL(raw);
-    const isAllowedHost = !hosts || hosts.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`));
+    const isAllowedHost = !registration || providerFor(url.href);
     if (url.protocol === 'https:' && !url.username && !url.password && isAllowedHost) return url.href;
   } catch {
     // The shared validation message applies to both malformed and disallowed links.
   }
-  if (hosts) throw new Problem(400, 'Use an HTTPS RSVP link from Luma or Meetup.');
+  if (registration) throw new Problem(400, 'Use an HTTPS link from a supported registration site such as Luma, Meetup, Eventbrite or Humanitix.');
   throw new Problem(400, `${label} must be a valid HTTPS link.`);
 }
 
@@ -173,7 +175,7 @@ export function validateEvent(input) {
     venue: text(event.venue, 'venue name', 160),
     address: text(event.address, 'venue address', 250),
     mapUrl: link(event.mapUrl, 'Map link'),
-    rsvpUrl: link(event.rsvpUrl, 'RSVP link', ['lu.ma', 'luma.com', 'meetup.com']),
+    rsvpUrl: link(event.rsvpUrl, 'RSVP link', true),
     rooms: list(event.rooms, 'Rooms', 60, room => ({
       name: text(room.name, 'room name', 80, true),
       streamUrl: link(room.streamUrl, 'Room live stream'),

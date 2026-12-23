@@ -5,7 +5,7 @@ import { createHttpHandler } from '../platform/http.mjs';
 import { createMemoryStore, createService } from '../platform/service.mjs';
 
 const playwrightPath = process.env.AWS_DAY_PLAYWRIGHT_MODULE;
-test('browser creates a conditional call, restores a private draft and confirms a co-speaker', {
+test('browser creates a conditional call, restores a private draft, confirms a co-speaker and connects a community calendar', {
   skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 60_000,
 }, async t => {
   const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
@@ -15,7 +15,11 @@ test('browser creates a conditional call, restores a private draft and confirms 
   const errors = [];
   const mail = [];
   const service = createService({
-    store: createMemoryStore(), mailer: { async send(message) { mail.push(message); } },
+    store: createMemoryStore(),
+    calendarFetch: async () => new Response([
+      'BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'SUMMARY:Build night', 'DTSTART:20300601T230000Z',
+      'URL:https://www.meetup.com/aws-ottawa/events/987654/', 'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n')), mailer: { async send(message) { mail.push(message); } },
     loginSecret: 'standalone-browser-test-only-login-secret',
   });
   const route = createHttpHandler({ service });
@@ -111,17 +115,31 @@ test('browser creates a conditional call, restores a private draft and confirms 
   const file = owner.waitForEvent('download');
   await owner.getByRole('button', { name: /files as ZIP/ }).click();
   assert.equal((await file).suggestedFilename(), 'ottawa-speaker-files.zip');
-  await owner.getByRole('button', { name: 'Meetups', exact: true }).click();
-  await owner.getByLabel('Meetup title').fill('Build night');
-  await owner.getByLabel('Meetup start').fill('2030-06-01T18:00');
-  await owner.getByLabel('Meetup end').fill('2030-06-01T20:00');
-  await owner.locator('select[name=repeat]').selectOption('weekly');
-  await owner.getByLabel('Number of meetings').fill('2');
-  await owner.getByRole('button', { name: 'Save meetup dates' }).click();
-  await owner.getByText('Meetup dates saved.', { exact: true }).waitFor();
-  await owner.getByRole('button', { name: 'Show series' }).click();
-  await owner.getByText('Series enabled.', { exact: true }).waitFor();
-  assert.equal(await owner.getByRole('heading', { name: 'Build night', exact: true }).count(), 2);
+  await owner.getByRole('button', { name: 'Community events', exact: true }).click();
+  assert.equal(await owner.getByLabel('Meetup start').count(), 0);
+  await owner.getByLabel('Calendar or organizer URL').fill('https://www.meetup.com/aws-ottawa/');
+  await owner.getByRole('button', { name: 'Add source' }).click();
+  await owner.getByText('Connected', { exact: true }).waitFor();
+  await owner.getByRole('link', { name: /Build night/ }).waitFor();
+  await owner.getByRole('button', { name: 'Show on city page' }).click();
+  await owner.getByText('Visible on your city page', { exact: true }).waitFor();
+  await owner.getByRole('button', { name: 'Hide event', exact: true }).click();
+  await owner.getByRole('button', { name: 'Include event' }).waitFor();
+  await owner.getByRole('button', { name: 'Include event' }).click();
+  await owner.getByRole('button', { name: 'Hide event', exact: true }).waitFor();
   for (const page of [owner, speaker, guest]) assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  const publicPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await publicPage.route('**/*', async intercepted => {
+    const response = await route(new Request(intercepted.request().url()));
+    await intercepted.fulfill({ status: response.status, headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()) });
+  });
+  await publicPage.goto('https://ottawa.awsday.org/');
+  const ticket = publicPage.getByRole('link', { name: 'RSVP on Meetup for Build night' });
+  assert.equal(await ticket.getAttribute('href'), 'https://www.meetup.com/aws-ottawa/events/987654/');
+  for (const width of [390, 1280]) {
+    await publicPage.setViewportSize({ width, height: 820 });
+    assert.equal(await publicPage.evaluate(() => document.documentElement.scrollWidth), width);
+  }
   assert.deepEqual(errors, []);
 });

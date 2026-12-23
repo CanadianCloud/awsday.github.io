@@ -1,149 +1,186 @@
 import { randomUUID } from 'node:crypto';
+import { Problem, citySlug, text } from './event.mjs';
+import { checkEdition, checkVersion, cityKey, eventKey, must, permissionsOf } from './editions.mjs';
 import { hash } from './auth.mjs';
-import { citySlug, localClock, publicEvent, text } from './event.mjs';
-import { checkEdition, checkVersion, eventKey, must, permissionsOf } from './editions.mjs';
-import { speakerPublic } from './speakers.mjs';
+import { eventKeyFor } from './event-links.mjs';
+import { pullSource, sourceFor } from './calendar-sources.mjs';
 
-const key = 'MEETUPS';
-const pageLimit = 120;
+// The calendar belongs to the city. The old edition-specific MEETUPS records
+// remain intact and read-only. They must never become inputs to a fetch.
+const key = 'COMMUNITY_CALENDARS';
+const index = 'COMMUNITY_CALENDAR_DUE';
+const hour = 3_600_000;
+const retry = 15 * 60_000;
+const canSync = source => !source.linkOnly || source.provider === 'Eventbrite';
 
-function talk(row) {
-  if (row.spam || row.role !== 'speaker') return null;
-  const { speaker } = speakerPublic(row);
-  if (!speaker) return null;
-  const co = (row.coSpeakers || []).filter(person => person.acceptedAt).map(person => person.name);
-  return { id: hash('meetup-' + row.id), title: row.title, speaker: [speaker.name, ...co].join(', ') };
+function identity(source) {
+  if (source.calendarId) return 'luma:' + source.calendarId;
+  if (source.organizerId) return 'eventbrite:' + source.organizerId;
+  return source.url.toLowerCase();
 }
 
-// The calendar advances in wall time. A weekly meetup remains at 18:00
-// when the event's time zone switches between standard and daylight time.
-function shift(value, repeat, index) {
-  if (!index) return value;
-  const stamp = new Date(value + ':00Z');
-  if (repeat === 'monthly') {
-    const day = stamp.getUTCDate();
-    stamp.setUTCDate(1);
-    stamp.setUTCMonth(stamp.getUTCMonth() + index);
-    const last = new Date(Date.UTC(stamp.getUTCFullYear(), stamp.getUTCMonth() + 1, 0)).getUTCDate();
-    stamp.setUTCDate(Math.min(last, day));
-  } else {
-    stamp.setUTCDate(stamp.getUTCDate() + index * (repeat === 'weekly' ? 7 : 14));
+function listings(plan, event, now) {
+  const reserved = eventKeyFor(event?.rsvpUrl);
+  const seen = new Set();
+  const hidden = new Set(plan.hidden);
+  const result = [];
+  for (const source of plan.sources) {
+    if (!source.successAt || source.successAt < now - 24 * hour) continue;
+    for (const entry of source.items) {
+      const key = eventKeyFor(entry.url);
+      if (entry.endAt <= now || key === reserved) continue;
+      const id = hash(key + '@' + entry.startAt);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      result.push({ ...entry, id, provider: source.provider, hidden: hidden.has(id) });
+    }
   }
-  return stamp.toISOString().slice(0, 16);
+  return result.sort((a, b) => a.startAt - b.startAt || a.title.localeCompare(b.title));
 }
 
-function when(start, end, timezone) {
-  const instant = localClock(timezone);
-  const startAt = instant(start, 'meetup start');
-  const endAt = instant(end, 'meetup end');
-  must(endAt > startAt && endAt - startAt <= 24 * 3600000, 400,
-    'Choose an end time after the start, within 24 hours.');
-  return { start, end, timezone, startAt, endAt };
+function publicLinks(plan, event) {
+  const reserved = eventKeyFor(event?.rsvpUrl);
+  return plan.sources.filter(source => eventKeyFor(source.url) !== reserved)
+    .map(({ provider, url, label }) => ({ provider, url, label }));
 }
 
-function details(body, talks) {
-  const url = text(body.url, 'meetup link', 700);
-  if (url) {
-    const parsed = URL.parse(url);
-    must(parsed?.protocol === 'https:' && !parsed.username && !parsed.password, 400, 'Use a public HTTPS meetup link.');
-  }
-  const selected = body.talks ?? [];
-  must(Array.isArray(selected) && selected.length <= 12 && selected.every(id => talks.some(item => item.id === id)),
-    400, 'Choose up to 12 confirmed talks.');
-  return {
-    title: text(body.title, 'meetup title', 140, true), venue: text(body.venue, 'venue', 180),
-    notes: text(body.notes, 'public notes', 1000), url, visible: body.visible === true, talks: [...new Set(selected)],
-  };
-}
-
-function sorted(items, now) {
-  return items.map(item => ({ ...item, past: item.endAt <= +now }))
-    .sort((a, b) => Number(a.past) - Number(b.past) || (a.past ? b.startAt - a.startAt : a.startAt - b.startAt));
-}
-
-function order(items) {
-  const byTime = [...items].sort((a, b) => a.startAt - b.startAt);
-  for (let i = 1; i < byTime.length; i++) {
-    must(byTime[i - 1].endAt <= byTime[i].startAt, 409, 'A meetup is already planned for that time.');
-  }
-  return byTime;
-}
-
-export function createMeetups({ store, getCity, getOrganizer, now }) {
-  const talksFor = async pk => (await store.list(pk, 'APPLICATION#')).map(talk).filter(Boolean);
-
-  async function workspace({ pk, member, event, applicationRows }) {
+export function createMeetups({ store, getCity, getOrganizer, auth, now, fetcher = fetch, credentials = async () => null }) {
+  async function workspace({ pk, city, member, archived, event }) {
     if (!permissionsOf(member).includes('website')) return;
-    const plan = await store.get(pk, key);
-    const talks = applicationRows ? applicationRows.map(talk).filter(Boolean) : await talksFor(pk);
+    const [plan, old] = await Promise.all([
+      archived ? null : store.get(cityKey(city.slug), key), store.get(pk, 'MEETUPS'),
+    ]);
+    const legacy = (old?.items ?? []).map(({ title, start, url }) => ({ title, start, url }));
+    if (archived) return { legacy };
+    const items = plan ? listings(plan, event, +now()) : [];
     return {
-      enabled: !!plan?.enabled, version: plan?.version ?? null,
-      items: sorted(plan?.items ?? [], now()), talks, timezone: event?.timezone,
+      version: plan?.version ?? null, enabled: !!plan?.enabled, legacy, items,
+      timezone: event?.timezone || plan?.timezone || 'UTC',
+      suggestedUrl: plan?.sources.length ? '' : city.groupUrl || '',
+      sources: (plan?.sources ?? []).map(({ items, calendarId, groupSlug, organizerId, ...info }) => info),
     };
+  }
+
+  async function refresh(source, slug, timezone, at, adding = false) {
+    try {
+      const pulled = await pullSource(source, {
+        slug, timezone, now: at, fetcher, credentials, signal: AbortSignal.timeout(6_000),
+      });
+      const { items, ...metadata } = pulled;
+      const filter = source.filter.toLowerCase();
+      const matches = items.filter(row => row.title.toLowerCase().includes(filter));
+      // Bound by bytes as well as count, including long multi-byte titles.
+      const kept = [];
+      let bytes = 0;
+      for (const row of matches) {
+        bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+        if (kept.length >= 150 || bytes > 47_000) break;
+        kept.push(row);
+      }
+      return { ...source, ...metadata, items: kept, truncated: kept.length < matches.length,
+        checkedAt: at, successAt: pulled.linkOnly ? null : at, failed: false, linkOnly: !!pulled.linkOnly };
+    } catch (error) {
+      if (adding && error instanceof Problem) throw error;
+      // Keep only the last successful snapshot. Never expose HTTP error bodies,
+      // partial results, private URL parameters or server credentials.
+      return { ...source, checkedAt: at, failed: true, linkOnly: false };
+    }
+  }
+
+  async function write(city, plan, guards) {
+    const slug = city.slug;
+    const version = randomUUID();
+    const item = { ...plan, version };
+    const due = item.sources.filter(canSync).map(s => s.checkedAt + (s.failed ? retry : hour));
+    const queue = { pk: index, sk: slug };
+    if (plan.enabled && due.length) queue.item = { due: Math.min(...due) };
+    must(Buffer.byteLength(JSON.stringify(item)) < 340_000, 413, 'Narrow a calendar using a title filter.');
+    await store.write(...guards, { pk: cityKey(slug), sk: key, version: plan.version, item }, queue);
+    return { version, enabled: item.enabled };
   }
 
   async function update(user, body) {
     const { city, member, guards } = await getOrganizer(citySlug(body.slug), user);
-    must(permissionsOf(member).includes('website'), 403, 'Website editor access is required for meetups.');
+    must(permissionsOf(member).includes('website'), 403, 'Website editor access is required for community events.');
     checkEdition(city, body);
-    const pk = eventKey(city);
-    const [current, saved] = await Promise.all([store.get(pk, key), store.get(pk, 'EVENT')]);
-    must(body.version === (current?.version ?? null), 409, 'Your meetup plan changed. Refresh to continue.');
-    must(saved?.event, 409, 'Save your event before planning a meetup.');
-    let enabled = current?.enabled ?? false;
-    const items = [...(current?.items ?? [])];
-    const index = items.findIndex(item => item.id === body.id);
-    const existing = items[index];
+    const [current, saved] = await Promise.all([store.get(cityKey(city.slug), key), store.get(eventKey(city), 'EVENT')]);
+    const plan = current || { enabled: false, sources: [], hidden: [], version: null };
+    must(body.version === plan.version, 409, 'The calendars changed. Refresh before continuing.');
+    const at = +now();
+    plan.timezone = saved?.event?.timezone || plan.timezone || 'UTC';
+    const sources = plan.sources;
+    const pos = sources.findIndex(s => s.id === body.id);
     if (body.action === 'mode') {
-      must(typeof body.enabled === 'boolean', 400, 'Choose whether to show meetups.');
-      enabled = body.enabled;
-    } else if (body.action === 'delete') {
-      must(existing, 404, 'Meetup not found.');
-      items.splice(index, 1);
-    } else {
-      must(body.action === 'save', 400, 'Choose a meetup action.');
-      if (body.id != null) must(existing, 404, 'Meetup not found.');
-      const zone = existing?.timezone ?? saved.event.timezone;
-      must(zone && (!body.timezone || body.timezone === zone), 409, 'Set or refresh the event time zone first.');
-      const repeat = body.repeat || 'once';
-      const count = repeat === 'once' ? 1 : body.count;
-      must(['once', 'weekly', 'fortnightly', 'monthly'].includes(repeat) && Number.isInteger(count) &&
-        count >= 1 && count <= 24 && (!existing || count === 1), 400, 'Choose up to 24 occurrences when adding a meetup.');
-      must(items.length + count - Number(!!existing) <= pageLimit, 400, 'Use up to 120 meetups per edition.');
-      const detail = details(body, await talksFor(pk));
-      const first = when(text(body.start, 'start time', 16, true), text(body.end, 'end time', 16, true), zone);
-      if (existing) items.splice(index, 1);
-      for (let i = 0; i < count; i++) {
-        const start = shift(first.start, repeat, i);
-        const end = shift(first.end, repeat, i);
-        items.push({ id: existing?.id || randomUUID(), ...detail, ...when(start, end, zone) });
-      }
-    }
-    const item = { enabled, items: order(items), version: randomUUID() };
-    must(Buffer.byteLength(JSON.stringify(item)) < 330_000, 413, 'Shorten the meetup plan before saving.');
-    await store.write(...guards, checkVersion(saved), { pk, sk: key, version: body.version, item });
-    return { enabled, version: item.version };
+      must(typeof body.enabled === 'boolean' && sources.length, 400, 'Connect a calendar first.');
+      plan.enabled = body.enabled;
+    } else if (body.action === 'remove') {
+      must(pos >= 0, 404, 'Calendar not found.');
+      sources.splice(pos, 1);
+      if (!sources.length) plan.enabled = false;
+    } else if (body.action === 'visibility') {
+      const entry = listings(plan, saved?.event, at).find(item => item.id === body.id);
+      must(entry && typeof body.hidden === 'boolean', 400, 'Choose a current event.');
+      plan.hidden = plan.hidden.filter(id => id !== entry.id);
+      if (body.hidden) plan.hidden.push(entry.id);
+    } else if (body.action === 'connect' || body.action === 'refresh') {
+      const adding = body.action === 'connect';
+      if (adding) must(sources.length < 6, 400, 'Use up to six community calendars per city.');
+      else must(pos >= 0 && canSync(sources[pos]), 400, 'Choose a connected calendar.');
+      const source = adding ? {
+        ...sourceFor(body.url), id: randomUUID(), label: text(body.label, 'link label', 80),
+        filter: text(body.filter, 'title filter', 80), items: [],
+      } : sources[pos];
+      if (adding) must(!sources.some(s => identity(s) === identity(source) || s.url === source.url),
+        409, 'This calendar is already connected.');
+      await auth.takeLimit('calendar', city.slug, 30);
+      const fresh = await refresh(source, city.slug, plan.timezone, at, adding);
+      if (adding) {
+        if (fresh.calendarId) must(!sources.some(s => s.calendarId === fresh.calendarId), 409, 'This calendar is already connected.');
+        sources.push(fresh);
+      } else sources[pos] = fresh;
+    } else throw new Problem(400, 'Choose a calendar action.');
+    // Retain hidden choices across temporary outages, including after the
+    // stale-display deadline. A successful removal drops obsolete choices.
+    prune(plan, at);
+    return write(city, plan, guards);
+  }
+
+  function prune(plan, at) {
+    const active = new Set(plan.sources.flatMap(s => s.items.filter(e => e.endAt > at)
+      .map(e => hash(eventKeyFor(e.url) + '@' + e.startAt))));
+    plan.hidden = plan.hidden.filter(id => active.has(id));
   }
 
   async function publicList(slug) {
-    const city = await getCity(citySlug(slug));
-    const pk = eventKey(city);
+    const pk = cityKey(citySlug(slug));
     const plan = await store.get(pk, key);
-    if (!plan?.enabled) return [];
-    const event = (await store.get(pk, 'EVENT'))?.event;
-    if (!event?.published) return [];
-    // Use the same server clock and windows as the main schedule. Never
-    // materialize a speaker's name in the meetup plan or reveal its row ID.
-    const at = now();
-    const probe = publicEvent({ ...event, schedule: [{}], speakers: [{}] }, at);
-    const featured = plan.items.some(item => item.visible && item.talks.length);
-    const talks = featured && probe.schedule.length && probe.speakers.length ? await talksFor(pk) : [];
-    const index = new Map(talks.map(item => [item.id, item]));
-    return sorted(plan.items.filter(item => item.visible), at).map(({ id, title, venue, url, notes, start, end, timezone, past, talks }) => ({
-      id, title, venue, url, notes, start, end, timezone, past,
-      sessions: talks.map(id => index.get(id)).filter(Boolean).map(({ speaker, title }) => ({ speaker, title })),
-    }));
+    if (!plan?.enabled) return null;
+    const city = await getCity(slug);
+    const event = (await store.get(eventKey(city), 'EVENT'))?.event;
+    // Match against the unfiltered RSVP URL, even when its button is hidden.
+    const items = listings(plan, event, +now()).filter(row => !row.hidden)
+      .map(({ title, url, startAt, provider, allDay }) => ({ title, url, startAt, provider, allDay }));
+    return { items, links: publicLinks(plan, event), timezone: event?.timezone || plan.timezone };
   }
 
-  return { workspace, update, publicList };
+  // The scheduler reads a compact due-time index. No public request triggers a
+  // third-party fetch. Version guards discard stale work after edits or rollover.
+  async function syncDue() {
+    const at = +now();
+    const due = (await store.list(index)).filter(row => row.due <= at).sort((a, b) => a.due - b.due).slice(0, 8);
+    const results = await Promise.allSettled(due.map(async ({ sk: slug }) => {
+      const [city, plan] = await Promise.all([getCity(slug), store.get(cityKey(slug), key)]);
+      if (!plan?.enabled) return;
+      const saved = await store.get(eventKey(city), 'EVENT');
+      plan.timezone = saved?.event?.timezone || plan.timezone;
+      plan.sources = await Promise.all(plan.sources.map(source =>
+        canSync(source) && source.checkedAt + (source.failed ? retry : hour) <= at
+          ? refresh(source, slug, plan.timezone, at) : source));
+      prune(plan, at);
+      await write(city, plan, [checkVersion(city)]);
+    }));
+    return { checked: due.length, conflictsOrErrors: results.filter(r => r.status === 'rejected').length };
+  }
+
+  return { workspace, update, publicList, syncDue };
 }

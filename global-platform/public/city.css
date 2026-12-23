@@ -296,3 +296,30 @@ nav a:hover { text-decoration: underline; }
   .hero-copy { padding-block: 64px 89px; }
   .schedule li, .venue-card:has(iframe) { grid-template-columns: 1fr; }
 }
+
+.community-list { padding: 0; list-style: none; }
+.community-list li {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  gap: 1.25rem;
+  align-items: center;
+  padding: 1.2rem 0;
+  border-top: 1px solid var(--line);
+}
+.community-list time {
+  background: var(--lime);
+  color: var(--forest);
+  padding: .75rem .25rem;
+  border-radius: .85rem;
+  text-align: center;
+  font-weight: 1000;
+}
+.community-list h3 { overflow-wrap: anywhere; font-size: clamp(1.25rem, 2.2vw, 1.6rem); }
+.community-list p { margin-top: .3rem; color: #396353; }
+.community a, .community summary { font-weight: 900; overflow-wrap: anywhere; }
+.community summary { padding-block: .8rem; cursor: pointer; }
+.community-links { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-top: 1rem; }
+@media (max-width: 650px) {
+  .community-list li { grid-template-columns: 4.75rem minmax(0, 1fr); gap: .6rem 1rem; align-items: start; }
+  .community-list a { grid-column: 2; }
+}
