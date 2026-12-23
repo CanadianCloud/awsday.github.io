@@ -26,6 +26,10 @@ Invited speakers confirm attendance and consent to publish a name, title, biogra
 
 **Volunteers** can see their committee lead, duty, shift, meeting point and instructions. Include the group chat invitation in volunteer portal settings. The agreement explicitly describes the role as unpaid.
 
+Under **Volunteers**, choose **Approved** or **Rejected**. Only the event owner and committee members with volunteer access can read private review notes. Applicants cannot see their own notes, even if they are on the committee. Platform administration alone does not grant access to these notes.
+
+Use the information button beside **Send the decision by email now** to preview and edit the subject and message. **Save changes** keeps a draft for this applicant and decision until you submit or leave the page. Switching decisions clears the send checkbox. **Submit** saves the decision and notes. It sends the email only if you ticked the box, even if you are resending the same decision. An unchecked decision does not trigger a daily notification.
+
 **Agreements** are specific to one event and application. Enter the terms, save a private draft, review the exact text, then sign and send it to the participant portal. A different person must countersign. Each signature records the verified email, typed name, explicit consent, UTC time and a SHA-256 digest of the document. Both parties can download the text and signing record. Withdraw an unsigned copy to replace it. Later changes preserve signed copies. Ask participants to download their copies before archiving the event.
 
 **Committee** includes tasks with assignees and deadlines, meetings with agenda and notes, calendar downloads and a staff run of show. The committee can read the plan and members can update their assigned task status. Operations managers maintain the plan. Volunteer managers also see the assigned volunteer shifts on the run of show.

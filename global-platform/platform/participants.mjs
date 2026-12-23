@@ -7,9 +7,10 @@ import { agreementUpdate, agreementView } from './agreements.mjs';
 import { prepareProgram } from './program.mjs';
 import { conflicted, historyWrite } from './desk.mjs';
 
-export function showApplication({ pk, sk, notes, score, ...record }, manager, user) {
+export function showApplication({ pk, sk, notes, score, ...record }, manager, user, volunteerNotes = false) {
   const visible = manager && record.email !== user?.email;
-  const application = visible ? { ...record, notes, score } : record;
+  const privateReview = visible && (record.role !== 'volunteer' || volunteerNotes);
+  const application = privateReview ? { ...record, notes, score } : record;
   return record.role === 'speaker' ? speakerView(application, visible, user) : agreementView(application, visible, user);
 }
 
@@ -33,7 +34,14 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     must(mine || manager, 403, 'Only the applicant and the assigned committee can access this application.');
     const guards = [checkVersion(city)];
     if (member?.role === 'organizer' && !mine) guards.push(checkVersion(member));
-    return { pk, city, user, body, manager, row, guards };
+    // Platform-wide access alone does not grant access to a volunteer's review notes.
+    let volunteerNotes = manager && row.role === 'volunteer';
+    if (volunteerNotes && member.role === 'masterAdmin') {
+      const assignment = await store.get(cityKey(city.slug), 'TEAM#' + hash(user.email));
+      volunteerNotes = permissionsOf(assignment).includes('volunteer');
+      if (volunteerNotes) guards.push(checkVersion(assignment));
+    }
+    return { pk, city, user, body, manager, row, guards, volunteerNotes };
   }
 
   async function uploadedBy(user, body) {
@@ -93,7 +101,7 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     const publish = (row.role === 'speaker' && body.action !== 'rateSpeaker') ||
       (row.role === 'sponsor' && ['sponsorship', 'sponsorProfile'].includes(body.action));
     const updated = await commit({ ...ctx, saved, publish }, changed);
-    return showApplication(updated, manager, user);
+    return showApplication(updated, manager, user, ctx.volunteerNotes);
   }
 
   // Fetch conversations only when opened. Avoid returning all private messages

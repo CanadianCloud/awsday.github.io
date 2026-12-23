@@ -268,3 +268,73 @@ test('approved participants upload private previews and withdrawal removes the p
   assert.equal(mail.length, before);
   assert.doesNotMatch(JSON.stringify(await applicant(workspace)), /Private speaker brief|Exhibit hall/);
 });
+
+test('volunteer decisions are silent by default and only the volunteer team can share review notes', async () => {
+  const { owner, committee, applicant, store, mail, signIn } = await setup('volunteer');
+  const other = await signIn('other@example.com');
+  await owner('team', { slug, action: 'add', email: 'other@example.com', permissions: ['communications'] });
+  const { id, version } = await applicant('apply', { slug, role: 'volunteer', name: 'Kiran' });
+  const decision = { slug, id, version, status: 'approved', notes: 'Private review reason', email: false,
+    decisionEmail: { status: 'approved', subject: 'Not for delivery', body: 'Unused draft' } };
+  const before = mail.length;
+  await other('review', decision, 403);
+  await applicant('review', decision, 403);
+  for (const status of ['submitted', 'shortlisted', 'waitlisted', 'rejected', '']) {
+    await committee('review', { ...decision, status }, 400);
+  }
+  const saved = await committee('review', decision);
+  assert.equal(saved.status, 'approved');
+  assert.equal(saved.notes, decision.notes);
+  assert.equal(saved.emailSent, undefined);
+  for (const reviewer of [owner, committee]) {
+    assert.equal((await reviewer(workspace)).applications.find(row => row.id === id).notes, decision.notes);
+  }
+  for (const viewer of [other, applicant]) {
+    assert.doesNotMatch(JSON.stringify(await viewer(workspace)), /Private review reason|Unused draft/);
+  }
+  await owner('team', { slug, action: 'add', email: 'attendee@example.com', permissions: ['volunteer'] });
+  assert.doesNotMatch(JSON.stringify(await applicant(workspace)), /Private review reason/);
+  await applicant('review', { ...decision, version: saved.version }, 403);
+  assert.doesNotMatch(JSON.stringify(await store.get('CITY#halifax', 'APPLICATION#' + id)), /Unused draft|decisionEmail/);
+  assert.equal(mail.length, before);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
+});
+
+test('volunteer mail validates the chosen outcome, goes only to the applicant, and never changes the template', async () => {
+  const { owner, committee, applicant, store, mail } = await setup('volunteer');
+  const { id, version } = await applicant('apply', { slug, role: 'volunteer', name: 'Kiran' });
+  const decision = { slug, id, version, status: 'declined', notes: 'Committee eyes only', email: true };
+  const draft = { status: 'declined', subject: 'Thanks for applying', body: 'Hi Kiran,\n\nA one-off message.',
+    to: 'wrong@example.com', from: 'wrong@example.com', cc: 'wrong@example.com' };
+  const before = mail.length;
+  for (const invalid of [null, { status: 'approved' }, { subject: '  ' }, { body: ' ' }, { body: {} },
+    { subject: 'Hi\r\nBCC: other@example.org' }, { subject: 'S'.repeat(181) }, { body: 'x'.repeat(5001) }]) {
+    await committee('review', { ...decision, decisionEmail: invalid && { ...draft, ...invalid } }, 400);
+  }
+  await committee('review', { ...decision, version: undefined, decisionEmail: draft }, 409);
+  assert.equal((await store.get('CITY#halifax', 'APPLICATION#' + id)).version, version);
+  assert.equal(mail.length, before);
+
+  const custom = { ...decision, decisionEmail: draft };
+  const saved = await committee('review', custom);
+  assert.equal(saved.emailSent, true);
+  assert.equal(saved.status, 'declined');
+  await owner('review', custom, 409);
+  await committee('review', { ...decision, version: undefined }, 409);
+  assert.deepEqual(mail.slice(before), [{
+    to: 'attendee@example.com', from: 'halifax@awsday.org', subject: draft.subject, body: draft.body,
+  }]);
+  assert.doesNotMatch(JSON.stringify(await store.get('CITY#halifax', 'APPLICATION#' + id)), /one-off|Thanks for applying/);
+  assert.doesNotMatch(JSON.stringify(await applicant(workspace)), /Committee eyes only|one-off/);
+
+  const resent = await owner('review', { ...decision, version: saved.version });
+  assert.equal(resent.emailSent, true);
+  assert.match(mail.at(-1).body, /Hi Kiran,[\s\S]*unable to offer/);
+  assert.doesNotMatch(mail.at(-1).body, /one-off|Committee eyes only/);
+  await owner('review', { ...decision, status: 'approved', version: resent.version });
+  assert.match(mail.at(-1).body, /approved your application/);
+  assert.ok(mail.at(-1).body.includes((await owner(workspace)).volunteerReview.url));
+  assert.doesNotMatch(JSON.stringify(mail.slice(before)), /Committee eyes only/);
+  assert.equal(mail.length, before + 3);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
+});

@@ -376,8 +376,20 @@ test('the verified Master Admin can work across cities while reviewers have only
   assert.deepEqual(workspace.team, [{ email: 'applicant@example.com', role: 'owner' }]);
   await master.ok('event', { slug: 'halifax', event: draftEvent(true) });
   const volunteer = await reviewer.ok('apply', { slug: 'halifax', role: 'volunteer', name: 'Reviewer' });
-  await master.ok('review', { slug: 'halifax', id: volunteer.id, status: 'approved', notes: 'Private' });
+  const review = { slug: 'halifax', id: volunteer.id, status: 'approved', notes: 'Private' };
+  await applicant.ok('review', review);
+  assert.equal((await master.ok('workspace?slug=halifax')).applications[0].notes, undefined);
+  assert.equal((await master.denied('review', review)).status, 403);
+  const decision = await master.ok('review', { ...review, notes: undefined });
+  assert.equal(decision.notes, undefined);
+  const update = await master.ok('participant', {
+    slug: 'halifax', id: volunteer.id, version: decision.version, action: 'clearAssignment',
+  });
+  assert.equal(update.notes, undefined);
+  assert.equal((await applicant.ok('workspace?slug=halifax')).applications[0].notes, 'Private');
+  await applicant.ok('team', { slug: 'halifax', action: 'add', email: masterAdminEmail, permissions: ['volunteer'] });
   assert.equal((await master.ok('workspace?slug=halifax')).applications[0].notes, 'Private');
+  assert.equal((await master.ok('review', review)).notes, 'Private');
   assert.equal((await reviewer.ok('workspace?slug=halifax')).applications[0].notes, undefined);
   await master.ok('team', { slug: 'calgary', action: 'add', email: reviewEmail });
   await master.ok('team', {
@@ -654,4 +666,24 @@ test('volunteers, sponsors and speakers apply, see approval details, and receive
   for (const { name } of roles) assert.ok(applications.includes(name));
   assert.match(applications, /Building an approachable landing zone/);
   assert.match(applications, /Private reviewer note/);
+});
+
+test('failed decision mail leaves a saved volunteer review without queuing another notification', async () => {
+  const { service, store, mail } = fixture({ send: async message => {
+    if (/volunteer application/i.test(message.subject)) throw new Error('Mail unavailable');
+  } });
+  const admin = browser(service);
+  await login(admin, mail, adminEmail);
+  const slug = 'halifax';
+  const owner = await onboard(service, mail, admin, slug);
+  await owner.ok('event', { slug, event: draftEvent(true) });
+  const applicant = browser(service);
+  await login(applicant, mail, 'volunteer@example.com');
+  const { id, version } = await applicant.ok('apply', { slug, role: 'volunteer', name: 'Jo' });
+  const result = await owner.ok('review', { slug, id, version, status: 'approved', email: true, notes: 'Private note' });
+  assert.equal(result.emailSent, false);
+  const view = await applicant.ok('workspace?slug=halifax');
+  assert.equal(view.applications.find(row => row.id === id).status, 'approved');
+  assert.doesNotMatch(JSON.stringify(view), /Private note/);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
 });

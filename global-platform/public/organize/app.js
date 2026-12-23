@@ -4,6 +4,7 @@ import {
 } from './dom.js'
 import { speakerPanel, speakerTools } from './speakers.js'
 import { agreementPanel } from './agreements.js'
+import { volunteerReview } from './volunteer-review.js'
 import { operationsPanel } from './operations.js'
 import { libraryPanel, directoryPanel } from './library.js'
 import { cfpSettings, cfpPanel, speakerApplication, publicProposals } from './cfp.js'
@@ -524,7 +525,7 @@ function participantPanel(selectedRole, workspace) {
   const existing = applications.map(application => node('article', { className: 'record stack compact' },
     node('div', { className: 'row spread' },
       node('h3', {}, application.title || 'Your application'),
-      badge(application.status),
+      badge(application.status, application.role),
     ),
     dateLabel(application.createdAt),
     application.track ? paragraph(application.track, 'subtle') : null,
@@ -604,7 +605,7 @@ function applicationReview(record) {
       node('h3', {}, record.title || record.name),
       isSpeaker && !mine && !state.workspace.archived && !record.spam
         ? checkbox('Select for bulk decision', 'select-' + record.id) : null,
-      badge(record.status),
+      badge(record.status, record.role),
     ),
     node('div', { className: 'row start' },
       record.title ? node('span', {}, record.name) : null,
@@ -617,7 +618,8 @@ function applicationReview(record) {
       : state.workspace.archived ? node('div', { className: 'line' },
       isSpeaker && record.score != null ? labeledValue('Score', record.score) : null,
       record.notes ? paragraph(record.notes, 'multiline') : null,
-    ) : form(data => action(() => api('review', {
+    ) : record.role === 'volunteer' ? volunteerReview(record, toolsFor(state.workspace))
+      : form(data => action(() => api('review', {
       slug, edition: state.workspace.edition,
       id: record.id, version: record.version,
       status: value(data, 'status'),

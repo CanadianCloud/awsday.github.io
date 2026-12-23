@@ -113,10 +113,11 @@ export function viewCityUrl(slug) {
   return 'https://' + slug + '.awsday.org/'
 }
 
-export function badge(status) {
+export function badge(status, role) {
   const allowed = new Set(['approved', 'submitted', 'declined', 'pending', 'shortlisted', 'waitlisted'])
   const safeStatus = allowed.has(status) ? status : 'submitted'
-  return node('span', { className: 'badge ' + safeStatus }, safeStatus[0].toUpperCase() + safeStatus.slice(1))
+  const label = role === 'volunteer' && safeStatus === 'declined' ? 'Rejected' : safeStatus[0].toUpperCase() + safeStatus.slice(1)
+  return node('span', { className: 'badge ' + safeStatus }, label)
 }
 
 export function participantImage(raw, workspace) {
