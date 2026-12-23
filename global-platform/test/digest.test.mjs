@@ -5,7 +5,7 @@ import { hash } from '../platform/auth.mjs';
 import { createDigests } from '../platform/digest.mjs';
 import { eventKey } from '../platform/editions.mjs';
 import { createService } from '../platform/service.mjs';
-import { createMemoryStore } from '../platform/storage.mjs';
+import { createMemoryStore, WriteConflict } from '../platform/storage.mjs';
 
 const member = 'sam@people.awstest';
 const co = 'lee@people.awstest';
@@ -36,140 +36,174 @@ async function fixture() {
   return { store, sent, mailer, digest, create, join, now: () => new Date(at), advance: minutes => { at += minutes * minute; } };
 }
 
-test('one daily email combines roles and proposals, isolates cities, and respects local midnight', async () => {
-  const { store, sent, digest, create, join, advance } = await fixture();
+test('one summary per event after local midnight combines multiple roles, proposals and late replies', async () => {
+  const { store, sent, digest, create, join, advance, now } = await fixture();
   const a = await create('brisbane');
   const b = await create('sydney');
   const volunteer = await join(a, 'volunteer');
   const sponsor = await join(a, 'sponsor', member, { sponsorship: { amount: '1234.56' } });
-  await join(a, 'speaker', member, { title: 'First' });
-  await join(a, 'speaker', member, { title: 'Second' });
+  const first = await join(a, 'speaker', member, { title: 'First' });
+  const second = await join(a, 'speaker', member, { title: 'Second' });
   const other = await join(b, 'speaker');
-  await store.write(digest.application(a, volunteer), digest.application(a, sponsor),
-    digest.group(a, 'speaker', 'announcement'), digest.application(b, other));
-  advance(9);
-  assert.equal((await digest.flush()).sent, 0);
+  const reply = (row, city = a) => digest.chat(city, row, now().toISOString());
+  await store.write(reply(volunteer), reply(sponsor), reply(first), reply(second), reply(other, b));
+  advance(59);
+  assert.equal((await digest.flush()).sent, 0, 'No early sends or individual message emails');
+  await store.write(reply(first));
   advance(1);
+  await store.write(reply(volunteer)); // 00:00 belongs in the next summary.
   await Promise.all([digest.flush(), digest.flush()]);
   assert.equal(sent.length, 2);
   const local = sent.find(item => item.from === 'brisbane@awsday.org');
   assert.equal(local.to, member);
-  assert.doesNotMatch(local.body, /sydney|1234\.56|First|Second/);
+  assert.match(local.subject, /Daily chat summary/);
+  assert.match(local.body, /Speaker · 3 new messages in 2 chats/);
+  assert.match(local.body, /Sponsor · 1 new message\n/);
+  assert.match(local.body, /Volunteer · 1 new message\n/);
+  assert.match(local.body, /11:59/);
+  assert.doesNotMatch(local.body, /sydney|1234\.56|First|Second|mailbox|@people/);
   for (const role of ['volunteer', 'speaker', 'sponsor']) {
-    assert.equal(local.body.split('city=brisbane&role=' + role).length, 2);
+    assert.equal(local.body.split('city=brisbane&role=' + role + '#chat').length, 2);
   }
   assert.doesNotMatch(sent.find(item => item.from === 'sydney@awsday.org').body, /brisbane|volunteer|sponsor/);
-  await store.write(digest.application(a, volunteer));
-  advance(49);
+  advance(1439);
   assert.equal((await digest.flush()).sent, 0);
   advance(1);
   assert.equal((await digest.flush()).sent, 1);
-  assert.equal(sent.length, 3);
-  assert.doesNotMatch(sent[2].body, /sponsor|speaker/);
-  assert.equal((await digest.flush()).sent, 0);
+  assert.doesNotMatch(sent.at(-1).body, /sponsor|speaker/);
+  advance(1440);
+  assert.equal((await digest.flush()).sent, 0, 'No summary after a quiet day');
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
 });
 
-test('only participant-facing edits create updates and private conversations exclude co-speakers', async () => {
-  const { store, sent, digest, create, join, advance } = await fixture();
+test('only the current applicant receives private chat counts, even before approval', async () => {
+  const { store, sent, digest, create, join, advance, now } = await fixture();
   const city = await create('brisbane');
   const talk = await join(city, 'speaker', member, {
     status: 'submitted', coSpeakers: [{ email: co, acceptedAt: '2027-06-14' }, { email: 'other@people.awstest' }],
   });
-  const updates = (fields, actor = lead, explicit = false) =>
-    digest.updates(city, talk, { ...talk, ...fields }, actor, explicit);
-  assert.deepEqual(updates({ notes: 'hidden', score: 4, comments: [{}], ratings: [{}], tags: ['private'] }), []);
-  assert.deepEqual(updates({ spam: true, status: 'declined' }), []);
-  assert.deepEqual(updates({ title: 'Updated by applicant' }, member).map(row => row.item.target), [hash(co)]);
-  assert.deepEqual(updates({ status: 'approved' }, lead, true).map(row => row.item.target), [hash(co)]);
-  assert.equal(updates({ status: 'approved' }).length, 2);
-  assert.deepEqual(updates({ feedback: 'for primary' }).map(row => row.item.target), [hash(member)]);
-  await store.write(digest.application(city, talk), digest.group(city, 'speaker', 'announcement'));
-  advance(10);
+  const reply = digest.chat(city, talk, now().toISOString());
+  assert.doesNotMatch(JSON.stringify(reply), /@people|coSpeakers/);
+  await store.write(reply);
+  advance(60);
   await digest.flush();
   assert.deepEqual(sent.map(m => m.to), [member]);
-  const approved = await join(city, 'speaker', member, { coSpeakers: talk.coSpeakers });
-  await store.write(...digest.updates(city, talk, approved, lead));
-  advance(50);
+  await store.write(digest.chat(city, talk, now().toISOString()));
+  await join(city, 'speaker', member, { email: 'different@people.awstest' });
+  advance(1440);
   await digest.flush();
-  assert.deepEqual(sent.slice(1).map(m => m.to).sort(), [co, member].sort());
+  assert.equal(sent.length, 1, 'A changed email cannot inherit the old chat');
 });
 
-test('assignment, payment, published event logistics and private instructions trigger updates without draft leakage', async () => {
-  const { digest, create, join } = await fixture();
+test('legacy portal markers and time changes cannot send a summary on a quiet day', async () => {
+  const { store, sent, digest, create, join, advance, now } = await fixture();
   const city = await create('brisbane');
-  const row = await join(city, 'volunteer');
-  const sponsor = await join(city, 'sponsor');
-  const assignment = { duty: 'Doors', instructions: 'Private' };
-  assert.equal(digest.updates(city, row, { ...row, assignment }, lead).length, 1);
-  assert.equal(digest.updates(city, { ...row, assignment }, row, lead).length, 1);
-  assert.equal(digest.updates(city, sponsor, { ...sponsor, sponsorship: { paid: true } }, lead).length, 1);
-  assert.equal(digest.updates(city, sponsor, { ...sponsor, agreementDraft: {} }, lead).length, 0);
-  assert.equal(digest.updates(city, sponsor, { ...sponsor, agreements: [{}] }, lead).length, 1);
-  assert.deepEqual(digest.settings(city, {}, { venue: 'Draft' }), []);
-  assert.equal(digest.settings(city, {}, { published: true, venue: 'New' }).length, 3);
-  const changed = digest.settings(city, {}, { roleInfo: { volunteer: { instructions: assignment.instructions } } });
-  assert.deepEqual(changed.map(row => row.item.role), ['volunteer']);
-  assert.doesNotMatch(JSON.stringify(changed), /Private/);
+  const talk = await join(city, 'speaker');
+  const legacy = ['instructions', 'announcement', 'alert', 'followup', 'application', 'session'].map(kind => {
+    const marker = digest.chat(city, talk, now().toISOString());
+    marker.item.kind = kind;
+    if (!['application', 'session'].includes(kind)) marker.pk = 'PORTAL_DIGEST_GROUPS';
+    return marker;
+  });
+  await store.write(...legacy, digest.schedule(city, talk));
+  advance(60);
+  await digest.flush();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_GROUPS'), []);
+  advance(7 * 1440);
+  await digest.flush();
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
+  assert.deepEqual(sent, []);
 });
 
-test('withdrawal, spam, synthetic mail, revoked access, and archived editions cannot receive group notifications', async () => {
-  const { store, sent, digest, create, join, advance } = await fixture();
+test('withdrawal, spam, synthetic addresses, expired markers and archived editions cannot receive chat summaries', async () => {
+  const { store, sent, digest, create, join, advance, now } = await fixture();
   const city = await create('brisbane');
-  await join(city, 'speaker', member, { coSpeakers: [{ email: co, acceptedAt: '2027-06-14' }] });
+  const queue = async row => store.write(digest.chat(city, row, now().toISOString()));
   for (const email of ['test@example.com', 'user@mail.example.org', 'nobody@local.invalid', 'fake@dummy.test',
-    'success@simulator.amazonses.com', 'invalid']) await join(city, 'speaker', email);
-  await join(city, 'speaker', 'spam@people.awstest', { spam: true });
-  await join(city, 'speaker', 'demo@people.awstest', { demo: true });
-  await join(city, 'speaker', 'withdrawn@people.awstest', { withdrawnAt: '2027-06-14' });
-  await store.write(digest.group(city, 'speaker', 'announcement'));
-  await digest.flush();
-  await join(city, 'speaker', member, { status: 'declined' });
-  advance(10);
+    'success@simulator.amazonses.com', 'invalid']) await queue(await join(city, 'speaker', email));
+  await queue(await join(city, 'speaker', 'spam@people.awstest', { spam: true }));
+  await queue(await join(city, 'speaker', 'demo@people.awstest', { demo: true }));
+  await queue(await join(city, 'speaker', member));
+  await join(city, 'speaker', member, { withdrawnAt: '2027-06-14' });
+  advance(60);
   await digest.flush();
   assert.deepEqual(sent, []);
   const volunteer = await join(city, 'volunteer');
-  await store.write(digest.application(city, volunteer), digest.group(city, 'volunteer', 'instructions'));
+  await queue(volunteer);
   const next = await create(city.slug, '2028');
   await join(next, 'volunteer');
-  advance(10);
+  advance(1440);
   await digest.flush();
   assert.deepEqual(sent, []);
   assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
-  assert.deepEqual(await store.list('PORTAL_DIGEST_GROUPS'), []);
+  await store.write(digest.chat(next, volunteer, now().toISOString()));
+  advance(7 * 1440);
+  await digest.flush();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
 });
 
 test('an ambiguous handoff blocks same-day retries but leaves the next-day notice pending', async () => {
-  const { store, sent, mailer, digest, create, join, advance } = await fixture();
+  const { store, sent, mailer, digest, create, join, advance, now } = await fixture();
   const city = await create('brisbane');
   const row = await join(city, 'volunteer');
-  await store.write(digest.application(city, row));
+  await store.write(digest.chat(city, row, now().toISOString()));
   const send = mailer.send;
   mailer.send = async message => { sent.push(message); throw new Error('Timed out'); };
-  advance(11);
+  advance(60);
   assert.equal((await digest.flush()).failed, 1);
   await digest.flush();
   assert.equal(sent.length, 1);
   mailer.send = send;
-  advance(60);
+  advance(1440);
   assert.equal((await digest.flush()).sent, 1);
   assert.equal(sent.length, 2);
   assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
 });
 
-test('large group fan-out is resumable and a failed explicit announcement reaches only its failed addresses', async () => {
-  const { store, sent, digest, create, join, advance } = await fixture();
+test('long conversations and large queues resume across worker limits without duplicate recipients', async () => {
+  const { store, sent, digest, create, join, advance, now } = await fixture();
   const city = await create('brisbane');
-  for (let i = 0; i < 102; ++i) await join(city, 'sponsor', 'recipient' + i + '@people.awstest');
-  await store.write(digest.group(city, 'sponsor', 'announcement'));
-  advance(10);
-  assert.equal((await digest.flush({ deadline: 1 })).sent, 0);
-  for (const count of [50, 50, 2]) assert.equal((await digest.flush()).sent, count);
-  assert.equal(new Set(sent.map(message => message.to)).size, 102);
-  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
-  await store.write(digest.group(city, 'sponsor', 'announcement', ['recipient42@people.awstest']));
+  const volunteer = await join(city, 'volunteer');
+  for (let i = 0; i < 102; ++i) {
+    const row = await join(city, 'sponsor', 'recipient' + i + '@people.awstest');
+    await store.write(digest.chat(city, row, now().toISOString()), digest.chat(city, volunteer, now().toISOString()));
+  }
   advance(60);
-  assert.equal((await digest.flush()).sent, 1);
-  assert.equal(sent.at(-1).to, 'recipient42@people.awstest');
+  assert.equal((await digest.flush({ deadline: 1 })).sent, 0);
+  for (const count of [50, 50, 3]) assert.equal((await digest.flush()).sent, count);
+  assert.equal(new Set(sent.map(message => message.to)).size, 103);
+  assert.match(sent.find(message => message.to === member).body, /Volunteer · 102 new messages/);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
+});
+
+test('a worker interruption after delivery cannot turn a long chat into a second summary', async () => {
+  const { store, sent, digest, create, join, advance, now } = await fixture();
+  const city = await create('brisbane');
+  const write = store.write;
+  let interrupt = true;
+  store.write = async (...ops) => {
+    assert.ok(ops.length <= 100);
+    if (interrupt && sent.length && ops.every(op => op.pk === 'PORTAL_DIGEST_PENDING' && !op.item)) {
+      interrupt = false;
+      throw new WriteConflict();
+    }
+    return write(...ops);
+  };
+  for (let i = 0; i < 102; ++i) {
+    const row = await join(city, 'speaker', member, { title: 'Proposal ' + i });
+    await store.write(digest.chat(city, row, now().toISOString()));
+  }
+  advance(60);
+  await digest.flush();
+  assert.equal(interrupt, false);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /102 new messages in 102 chats/);
+  advance(1440);
+  await digest.flush();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
 });
 
 async function inboundFixture() {
@@ -189,19 +223,20 @@ async function inboundFixture() {
     subject: 'Confidential subject', body: 'Secret contract terms', ...fields,
   });
   const flush = () => service.digest.flush();
-  return { store, sent, city, grant, receive, flush, service, join, advance };
+  return { store, sent, city, grant, receive, flush, service, join, advance, now };
 }
 
-test('incoming mail combines with participant updates once per local day, even for concurrent SES redelivery and workers', async () => {
-  const { store, sent, city, grant, receive, flush, service, join, advance } = await inboundFixture();
+test('incoming mail combines with completed chat days once per local day, even for concurrent SES redelivery and workers', async () => {
+  const { store, sent, city, grant, receive, flush, service, join, advance, now } = await inboundFixture();
   await grant(member, ['communications']);
   const volunteer = await join(city, 'volunteer', lead);
   const sponsor = await join(city, 'sponsor', member);
-  await store.write(service.digest.application(city, volunteer), service.digest.application(city, sponsor));
+  await store.write(service.digest.chat(city, volunteer, now().toISOString()), service.digest.chat(city, sponsor, now().toISOString()));
+  advance(60);
   const copies = await Promise.all([receive('first'), receive('first')]);
   assert.equal(copies[0].id, copies[1].id);
   assert.equal(copies.filter(entry => entry.duplicate).length, 1);
-  advance(5); // Mail wakes the digest on the first tick, including pending participant updates.
+  advance(5); // A mailbox tick must never include replies from the day in progress.
   await Promise.all([flush(), flush()]);
   assert.deepEqual(sent.map(m => m.to).sort(), [lead, member].sort());
   for (const mail of sent) {
@@ -213,7 +248,7 @@ test('incoming mail combines with participant updates once per local day, even f
     assert.doesNotMatch(JSON.stringify(mail), /private-sender|Confidential subject|Secret contract terms|inbound\.awstest/i);
   }
   await receive('second', { inReplyTo: 'first@inbound.awstest' });
-  advance(54);
+  advance(1434);
   await flush();
   assert.equal(sent.length, 2);
   advance(1); // Midnight in Brisbane.

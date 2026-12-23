@@ -8,9 +8,9 @@ See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluatio
 
 1. [Request a city address](https://awsday.org/organize/?request=1). Sign in with an email code and provide the user group link and leadership evidence. Both organizer sites direct new requests to this one registry. Pending and approved city addresses are protected.
 2. A platform administrator [reviews the request](https://awsday.org/organize/?admin=1). Approval creates the city and a public coming-soon page together. The owner receives an email with the website address and a link to the editor. Reviewers can retry a failed welcome from the reviewed list. Toronto, Victoria and Vancouver retain their existing Canadian sites until first publication.
-3. Set up the event using the web editor. Add the date, time zone, venue and map, Luma or Meetup RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
+3. Open **Public Facing → Event website** to set up the event. Add the date, time zone, venue and map, Luma or Meetup RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
 4. Review volunteer signups, sponsorship interest and session proposals. Publish role-specific instructions and announcements for approved participants. Optionally email the approved members of that role and share a volunteer group-chat link.
-5. Use the role tabs to invite speakers, review sponsor profiles and assign volunteers. Open **Committee** for the shared plan.
+5. Open **Operations** to manage volunteers and sponsors, or choose **Committee** in that group for the shared plan. Open **Speakers** to review proposals and use speaker tools.
 
 ### Sign-in and workspace limits
 
@@ -22,9 +22,11 @@ An account can manage up to three cities as an owner or organizer team member. E
 
 ### After applications arrive
 
-Each application has a private conversation with the relevant committee. Applicants can ask questions before a decision. Committee replies and participant updates trigger an email with private portal links. Each signed-in participant receives at most one automatic update email per event per calendar day in the event time zone. A person with several roles receives one combined notification. Private messages, contracts and billing details stay in the portal.
+Speakers, sponsors and volunteers have **Private chat** on each application, including before a decision. Only the applicant and the committee members managing that group can read it. A participant role grants no mailbox access. A person who also holds a committee role can still use the shared inbox if that role includes Communications.
 
-The dispatcher groups changes for at least ten minutes. Later changes after a daily notification carry over to the next local day. It checks current membership and event year before sending. An unsuccessful email attempt reserves that day's slot to prevent accidental duplicate delivery and leaves the update queued for the next day. Pending markers expire after seven days. Explicit correspondence, decision letters and full announcements are separate from automatic notifications. Sign-in codes and invitations are immediate.
+After midnight in the event’s time zone, the next scheduled run sends one summary per person and event if the committee sent them new chat messages. It combines roles and proposals, with counts, latest message times and links to the relevant portals. The links open the most recent private chat for each role. Chat text stays private. Messages you sent yourself, external group chats, ordinary portal edits and announcements do not trigger a summary. Use the explicit email options for decisions or announcements that need separate delivery.
+
+The worker verifies current access and event year before delivery. It reserves one send per event and local day, including shared inbox alerts for committee members. Failed attempts can retry the next day. Pending markers expire after seven days. Legacy generic update markers expire or are removed without sending because they do not identify chat activity. Requests for sign-in codes, invitations and direct organizer emails remain separate. Check failed direct deliveries in the portal and resend where needed.
 
 **Speaker proposals** supports individual ratings and personal notes, a shared score and decision, an abstract-focused view, ranked search and a CSV download. Authors can identify themselves in abstracts. Another committee member must review a committee member’s own proposal. Reserve a room and time before or after acceptance. The server checks the event dates, overlapping rooms and speaker availability, including concurrent bookings. For manually entered agenda items use the room as the track for conflict checks.
 
@@ -42,7 +44,7 @@ Invited speakers confirm attendance and consent to publish a name, title, biogra
 
 Each content section can be hidden, shown, or scheduled. The server evaluates opening and closing times on each page load and form submission in the selected event time zone. The opening minute is included and the closing minute excluded. The editor rejects missing daylight-saving minutes and uses the first occurrence of any repeated minute. Hidden content stays in the editor. Unpublishing a current event closes applications and restores a placeholder for new city sites.
 
-Under **Event years**, the owner or Master Admin can archive the current year and start a later one. Confirm the year before continuing. Published editions freeze only the currently visible content at `/past-events/YYYY/` and disable applications and RSVP. The footer lists published editions. Draft archives remain private. Participant records and communications are kept in the old edition. The owner and Master Admin can view those records read-only. Committee responsibilities carry forward. A GitHub connection does not.
+Under **Public Facing → Event years**, the owner or Master Admin can archive the current year and start a later one. Confirm the year before continuing. Published editions freeze only the currently visible content at `/past-events/YYYY/` and disable applications and RSVP. The footer lists published editions. Draft archives remain private. Participant records and communications are kept in the old edition. The owner and Master Admin can view those records read-only. Committee responsibilities carry forward. A GitHub connection does not.
 
 The first edition retains the original storage keys. Subsequent editions have separate partitions. No bulk data migration is required.
 
@@ -50,7 +52,7 @@ The first edition retains the original storage keys. Subsequent editions have se
 
 A verified Master Admin can see the city request queue and every approved workspace. Reviewers can decide requests. Their city access comes from their own memberships.
 
-Each city has one City Owner. Only the owner or Master Admin can manage the team and transfer ownership. In **Organizer team**, assign any combination of six responsibilities or choose a single restricted role.
+Each city has one City Owner. Only the owner or Master Admin can manage the team and transfer ownership. In **Permissions**, assign any combination of six responsibilities or choose a single restricted role.
 
 | Responsibility | Access |
 | --- | --- |
@@ -69,7 +71,7 @@ A speaker, volunteer or sponsor can see their own submissions. Approval unlocks 
 
 ### Optional GitHub updates
 
-The web editor works without GitHub. After publishing an event, the owner or Master Admin can open **Organizer team → Advanced · GitHub publishing**. Choose a repository and branch, download the workflow and example event JSON, and follow the instructions in the panel. The organizer app verifies the GitHub Actions identity and invokes the web service directly. Updates can change only supported public content fields. The workflow cannot change publication status, visibility windows, committee access, participant records or private instructions. Transferring ownership or starting a new year revokes the connection. The legacy S3 publishing path has its own separate activation setting.
+The web editor works without GitHub. After publishing an event, the owner or Master Admin can open **Permissions → Advanced · GitHub publishing**. Choose a repository and branch, download the workflow and example event JSON, and follow the instructions in the panel. The organizer app verifies the GitHub Actions identity and invokes the web service directly. Updates can change only supported public content fields. The workflow cannot change publication status, visibility windows, committee access, participant records or private instructions. Transferring ownership or starting a new year revokes the connection. The legacy S3 publishing path has its own separate activation setting.
 
 ## Local development
 

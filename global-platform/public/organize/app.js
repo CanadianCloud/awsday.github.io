@@ -39,7 +39,7 @@ const permissions = {
   sponsor: ['Sponsors', 'Manage sponsorship applications and sponsor communications.'],
   volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
   operations: ['Committee operations', 'Plan tasks, meetings and event-day duties. All committee members can see the plan and update their assigned tasks.'],
-  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email approved groups. Private portal conversations require the relevant group permission.'],
+  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email groups of approved participants. Private portal conversations require the relevant group permission.'],
 }
 const exclusive = {
   evaluator: ['Evaluator', 'Vote in assigned review plans without access to applications or committee records.'],
@@ -99,7 +99,8 @@ async function loginApi(path, payload) {
   if (path === 'federation' && payload?.action === 'login' && result?.url) {
     try {
       sessionStorage.setItem(pendingPortal, JSON.stringify({
-        slug, role, year: archiveYear, tab: initialTab, page: requestedPage, until: Date.now() + 600000,
+        slug, role, year: archiveYear, tab: initialTab, page: requestedPage,
+        chat: Boolean(role && location.hash === '#chat'), until: Date.now() + 600000,
       }))
     } catch { /* Provider sign-in can still finish on the portal home page. */ }
   }
@@ -124,7 +125,7 @@ function resumePortal(me) {
       if (/^\d{4}$/.test(next.year)) query.set('year', next.year)
     } else if (['profile', 'library', 'request'].includes(next.page)) query.set(next.page, '1')
     else return false
-    location.replace('/organize/?' + query)
+    location.replace('/organize/?' + query + (next.chat && query.has('role') ? '#chat' : ''))
     return true
   } catch { return false }
 }
@@ -241,8 +242,26 @@ function renderAccount() {
 function render(contentNode) {
   renderAccount()
   content.replaceChildren(contentNode)
+  openLinkedChat()
   content.setAttribute('aria-busy', 'false')
 }
+
+function openLinkedChat() {
+  // Summary links contain only the event and role. Choose among the signed-in
+  // applicant's own chats after the portal has loaded.
+  if (role && location.hash === '#chat') {
+    const recent = [...content.querySelectorAll('details[data-chat-at]')]
+      .sort((a, b) => b.dataset.chatAt.localeCompare(a.dataset.chatAt))[0]
+    if (recent) {
+      recent.open = true
+      recent.querySelector('summary').focus()
+      recent.scrollIntoView({ block: 'start' })
+      history.replaceState(history.state, '', location.pathname + location.search)
+    }
+  }
+}
+
+window.addEventListener('hashchange', openLinkedChat)
 
 function loginForm() {
   if (state.codeEmail) {
@@ -605,7 +624,8 @@ function participantPanel(selectedRole, workspace) {
   const apply = open && (selectedRole === 'speaker' || !existing.length)
   return node('div', { className: 'stack' },
     node('div', { className: 'row' }, link('All event roles', portalUrl(slug)), link('View event site', viewCityUrl(slug))),
-    paragraph('Portal updates go to ' + state.me.email + ' in one daily notification per event. Direct emails from the committee arrive separately.', 'helper'),
+    paragraph('When the committee messages you in private chat, we email one summary to ' + state.me.email +
+      ' after the day ends in the event’s time zone. No new messages means no summary. Direct emails arrive separately.', 'helper'),
     selectedRole === 'speaker' ? speakerAlert(workspace) : null,
     existing.length ? panel(selectedRole === 'speaker' ? 'Your sessions' : 'Your application', existing) : null,
     eligible ? panel(info.label + ' information',
@@ -709,7 +729,7 @@ function applicationReview(record) {
     ),
     isSpeaker ? field('Feedback to share on a new decision', 'feedback', { type: 'textarea', maxLength: 2500,
       help: 'The speaker can read this in their portal. It also appears in a decision email.' }) : null,
-    checkbox('Send the decision by email now if the status changes (separate from daily updates)', 'email'),
+    checkbox('Email the decision now if the status changes', 'email'),
     node('div', { className: 'row' },
       button('Save review', { type: 'submit', className: 'button secondary' }),
     )),
@@ -751,7 +771,7 @@ function communicationPanel(workspace) {
     workspace.announcements?.length ? announcementList(workspace.announcements) : empty('No updates were posted that year.'))
   const audiences = Object.keys(roles).filter(role => can(workspace, role) || can(workspace, 'communications'))
   return panel('Message approved participants',
-    paragraph('Approved participants see the update in their portal and get a daily notification. Select the email option to send this update in full now instead.', 'subtle'),
+    paragraph('Approved participants see the update in their portal. Select the email option to send it to them directly.', 'subtle'),
     form(data => action(() => sendBatches({
       slug, edition: workspace.edition,
       role: value(data, 'role'),
@@ -884,7 +904,7 @@ function teamPanel(workspace) {
       }),
     ) : null,
   ))
-  return panel('Organizer team',
+  return panel('Permissions',
     members.length ? node('div', { className: 'record-list' }, members) : empty('There are no team members to show.'),
     canManage && !team.some(member => member.role === 'organizer')
       ? paragraph('Add a Co-organizer before transferring ownership of this city.', 'subtle') : null,
@@ -896,6 +916,51 @@ function teamPanel(workspace) {
     ) : null,
     canManage ? githubPanel(workspace, api, action, notify) : null,
   )
+}
+
+const collapsedGroups = new Set()
+
+function workspaceMenu(sections) {
+  // Group only the authorized pages. Keep the original order for the default page.
+  const remaining = new Map(sections)
+  function takePage(key) {
+    const title = remaining.get(key)
+    if (!title) return null
+    remaining.delete(key)
+    return button(title, {
+      id: key === 'mailbox' ? 'nav-mailbox' : null,
+      'aria-current': state.workspaceTab === key ? 'page' : null,
+      onclick() {
+        if (key === state.workspaceTab || !mayLeaveEditor()) return
+        state.workspaceTab = key
+        notices.replaceChildren()
+        view()
+        content.querySelector('[aria-current="page"]')?.focus()
+      },
+    })
+  }
+
+  function group(label, ...keys) {
+    const pages = keys.map(takePage).filter(Boolean)
+    if (!pages.length) return null
+    return node('details', {
+      className: 'nav-group',
+      open: keys.includes(state.workspaceTab) || !collapsedGroups.has(label),
+      ontoggle({ currentTarget }) {
+        if (!currentTarget.isConnected) return
+        if (currentTarget.open) collapsedGroups.delete(label)
+        else collapsedGroups.add(label)
+      },
+    }, node('summary', {}, label), node('div', { className: 'nav-children' }, pages))
+  }
+
+  return [
+    group('Public Facing', 'event', 'schedule', 'meetups', 'years'),
+    takePage('mailbox'),
+    group('Operations', 'volunteer', 'sponsor', 'operations'),
+    group('Speakers', 'speaker', 'desk'),
+    ...Array.from(remaining.keys(), takePage),
+  ]
 }
 
 function organizerView(workspace) {
@@ -917,25 +982,14 @@ function organizerView(workspace) {
     (!limited || limited === 'reader') && ['operations', 'Committee'],
     (can(workspace, 'website') || limited === 'developer') && ['publish', 'Feeds and embeds'],
     !archive && workspace.canManageTeam && ['years', 'Event years'],
-    !limited && !archive && ['team', 'Organizer team'],
+    !limited && !archive && ['team', 'Permissions'],
   ].filter(Boolean)
   if (!sections.some(([key]) => key === state.workspaceTab)) state.workspaceTab = sections[0][0]
   const navigation = node('aside', { className: 'panel nav-panel' },
     node('div', { className: 'nav-year' }, archive ? workspace.year + ' · Read only' : workspace.year ? workspace.year + ' · Current' : 'Current event'),
     node('nav', { 'aria-label': 'Event management' },
       archive ? link('Back to current event', portalUrl(slug)) : null,
-      sections.map(([key, title]) => button(title, {
-        id: key === 'mailbox' ? 'nav-mailbox' : null,
-        'aria-current': state.workspaceTab === key ? 'page' : null,
-        onclick() {
-          if (key === state.workspaceTab) return
-          if (!mayLeaveEditor()) return
-          state.workspaceTab = key
-          notices.replaceChildren()
-          view()
-          content.querySelector('[aria-current="page"]')?.focus()
-        },
-      })),
+      workspaceMenu(sections),
     ),
   )
   let page

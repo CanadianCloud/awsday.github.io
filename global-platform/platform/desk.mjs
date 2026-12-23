@@ -37,7 +37,7 @@ const defaults = {
   submitted: 'Your proposal for {event} is in review.',
 };
 
-export function createDesk({ store, getOrganizer, readEdition, now, mailer, portalUrl, review, auth, digest }) {
+export function createDesk({ store, getOrganizer, readEdition, now, mailer, portalUrl, review, auth }) {
   async function sendMail(message, { city, role, kind }) {
     const pk = eventKey(city);
     const at = now().toISOString();
@@ -97,10 +97,7 @@ export function createDesk({ store, getOrganizer, readEdition, now, mailer, port
         [key, text(body.templates?.[key], key + ' message', 3000) || defaults[key]]));
       const item = { templates, alert: text(body.alert, 'alert', 1000), calendar: body.calendar === true, version: randomUUID() };
       must(body.version === null || typeof body.version === 'string', 400, 'Refresh speaker settings.');
-      const previous = await store.get(pk, 'DESK');
-      const notify = item.alert && item.alert !== previous?.alert;
-      await store.write(...guards, { pk, sk: 'DESK', version: body.version, item },
-        ...(notify ? [digest.group(city, 'speaker', 'alert')] : []));
+      await store.write(...guards, { pk, sk: 'DESK', version: body.version, item });
       return { saved: true };
     }
     if (body.action === 'bulk') {

@@ -19,13 +19,14 @@ const event = {
   },
 };
 
-async function setup(permission) {
+async function setup(permission, applicantEmail = 'attendee@example.com') {
+  let clock = Date.parse('2027-01-01T12:00Z');
   const store = createMemoryStore();
   const mail = [];
   const service = createService({
     store, mailer: { async send(message) { mail.push(message); } },
     masterAdminEmail: 'master@example.com', loginSecret: 'permissions-test-key-at-least-32-characters',
-    now: () => new Date('2027-01-01T12:00Z'),
+    now: () => new Date(clock),
   });
   async function signIn(email) {
     let cookie;
@@ -47,7 +48,7 @@ async function setup(permission) {
   const admin = await signIn('master@example.com');
   const owner = await signIn('owner@example.com');
   const committee = await signIn(member);
-  const applicant = await signIn('attendee@example.com');
+  const applicant = await signIn(applicantEmail);
   await owner('city-request', {
     slug, name: 'Halifax', country: 'Canada',
     groupUrl: 'https://example.com/group', leadershipNotes: 'Listed as organizer',
@@ -58,7 +59,8 @@ async function setup(permission) {
   const speaker = await applicant('apply', { slug, role: 'speaker', name: 'Sam', title: 'Logs', details: 'Speaker proposal' });
   const sponsor = await applicant('apply', { slug, role: 'sponsor', name: 'Sam', title: 'Exhibitor' });
   await owner('announcement', sponsorNotice);
-  return { store, mail, owner, committee, applicant, speaker, sponsor, signIn, service };
+  return { store, mail, owner, committee, applicant, speaker, sponsor, signIn, service,
+    nextDay() { clock += 86400000; } };
 }
 
 test('website access edits public content without reading or overwriting portal settings and applications', async () => {
@@ -183,6 +185,80 @@ test('a submission cannot commit across a rollover or carry a stale edition into
   await applicant('apply', { ...application, edition: fresh.edition });
   assert.equal((await owner(workspace)).applications.length, 1);
   assert.equal((await owner(archive)).applications.length, 2);
+});
+
+test('approved speakers, sponsors and volunteers can chat without gaining committee mail or attachment access', async () => {
+  const { owner, committee, applicant, speaker, sponsor, store, mail } = await setup('communications');
+  const volunteer = await applicant('apply', { slug, role: 'volunteer', name: 'Sam' });
+  const roles = [speaker, sponsor, volunteer];
+  for (const { id } of roles) await owner('review', { slug, id, status: 'approved', email: true });
+  const { edition, mailbox } = await applicant(workspace);
+  assert.equal(mailbox, undefined);
+  const scope = { slug, edition };
+  const params = new URLSearchParams(scope);
+  const inbox = 'mailbox?' + params;
+  assert.equal((await committee(inbox)).address, 'halifax@awsday.org');
+  const file = await committee('mail-attachment', { ...scope, name: 'note.txt', data: 'YWJj' });
+  await applicant(inbox, undefined, 403);
+  await applicant('mailbox', { ...scope, action: 'draft' }, 403);
+  await applicant('mail-attachment?' + params + '&id=' + file.id, undefined, 403);
+  await applicant('mail-attachment', { ...scope, name: 'note.txt', data: 'YWJj' }, 403);
+
+  const before = mail.length;
+  for (const { id, role } of roles) {
+    await applicant('message', { ...scope, id, message: 'Question about ' + role });
+  }
+  assert.deepEqual(await store.list('PORTAL_DIGEST_PENDING'), []);
+  for (const { id, role } of roles) {
+    const thread = 'thread?' + new URLSearchParams({ ...scope, id });
+    await committee(thread, undefined, 403);
+    await owner('message', { ...scope, id, message: 'Reply about ' + role });
+    assert.deepEqual((await applicant(thread)).messages.map(m => m.message), ['Question about ' + role, 'Reply about ' + role]);
+  }
+  const pending = await store.list('PORTAL_DIGEST_PENDING');
+  assert.deepEqual(pending.map(row => row.kind), ['chat', 'chat', 'chat']);
+  assert.deepEqual(pending.map(row => row.id).sort(), roles.map(row => row.id).sort());
+  assert.doesNotMatch(JSON.stringify(pending), /Reply about|Question about|attendee@example/);
+  assert.equal(mail.length, before);
+
+  const email = speaker.email;
+  await owner('team', { slug, email, action: 'add', permissions: ['communications'] });
+  assert.equal((await applicant(inbox)).address, 'halifax@awsday.org');
+  await owner('team', { slug, email, action: 'remove' });
+  await applicant(inbox, undefined, 403);
+  assert.equal((await applicant(workspace)).applications.length, 3);
+});
+
+test('participant emails require committee chat, with a daily total across the three portals', async () => {
+  const to = 'member@people.awstest';
+  const { owner, applicant, speaker, sponsor, service, mail, nextDay } = await setup('speaker', to);
+  const volunteer = await applicant('apply', { slug, role: 'volunteer', name: 'Sam' });
+  const before = mail.length;
+  for (const { id } of [speaker, sponsor, volunteer]) {
+    await owner('review', { slug, id, status: 'approved' });
+    await applicant('message', { slug, id, message: 'Private question' });
+  }
+  await owner('event', { slug, event: { ...event, venue: 'New venue' } });
+  await owner('announcement', { ...sponsorNotice, subject: 'In the portal' });
+  await owner('desk', { slug, action: 'preferences', alert: 'Speaker alert', version: null });
+  nextDay();
+  assert.equal((await service.digest.flush()).sent, 0);
+  assert.equal(mail.length, before);
+  for (const { id } of [speaker, sponsor, volunteer, sponsor]) {
+    await owner('message', { slug, id, message: 'Confidential response', notify: true });
+  }
+  assert.equal((await service.digest.flush()).sent, 0);
+  nextDay();
+  await Promise.all([service.digest.flush(), service.digest.flush()]);
+  const [summary] = mail.slice(before);
+  assert.equal(mail.length, before + 1);
+  assert.equal(summary.to, to);
+  assert.match(summary.body, /Sponsor · 2 new messages/);
+  assert.match(summary.body, /Speaker · 1 new message/);
+  assert.match(summary.body, /Volunteer · 1 new message/);
+  assert.doesNotMatch(summary.body, /Confidential|Private question|New venue|Exhibitor|mailbox|Speaker alert/);
+  nextDay();
+  assert.equal((await service.digest.flush()).sent, 0);
 });
 
 test('application conversations have two sides, hide contact details and stay isolated across editions', async () => {

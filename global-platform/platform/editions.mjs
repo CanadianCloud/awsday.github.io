@@ -43,7 +43,7 @@ function yearLabel(value) {
   return value;
 }
 
-export function createEditions({ store, getOrganizer, now, legacyCities, digest }) {
+export function createEditions({ store, getOrganizer, now, legacyCities }) {
   const archiveList = async slug => (await store.list(cityKey(slug), 'ARCHIVE#'))
     .map(({ year, title, published }) => ({ year, title, published }))
     .sort((a, b) => b.year.localeCompare(a.year));
@@ -182,7 +182,6 @@ export function createEditions({ store, getOrganizer, now, legacyCities, digest 
     await store.write(
       { pk, sk: 'EVENT', version: existing?.version ?? null, item: { event, version, year } },
       listing, publish, guard, ...guards, ...extraWrites,
-      ...digest.settings(city, previous, event),
     );
     if (roleOnly) return { saved: true };
     return { ...event, roleInfo: Object.fromEntries(roles.filter(r => allowed.includes(r)).map(r => [r, event.roleInfo[r]])) };
