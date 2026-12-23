@@ -182,7 +182,7 @@ function base64(file) {
   })
 }
 
-function composer({ draft = {}, settings, save, cancel, discard }) {
+function composer({ draft = {}, settings, save, cancel, discard, audiences = [], announce, portalFirst }) {
   const files = [...(draft.attachments || [])]
   const subject = field('Subject', 'subject', { value: draft.subject || '', required: true, maxLength: 160 })
   const message = field('Message', 'body', {
@@ -204,7 +204,7 @@ function composer({ draft = {}, settings, save, cancel, discard }) {
     body.focus()
   })
   const send = submit('Send email', { name: 'intent', value: 'send' })
-  const timing = field('Delivery', 'timing', {
+  const timing = field('Send time', 'timing', {
     type: 'select', value: 'now', items: [['now', 'Send now'], ['later', 'Schedule for later']],
   })
   const schedule = field('Send on', 'scheduledAt', {
@@ -223,7 +223,21 @@ function composer({ draft = {}, settings, save, cancel, discard }) {
     editor.dataset.unsaved = 'true'
     requestId = crypto.randomUUID()
   }
+  // Mount only the fields for the selected delivery method. Both modes use
+  // the same subject and message, but never share recipients or attachments.
+  const delivery = audiences.length ? field('Delivery', 'delivery', {
+    type: 'select', value: portalFirst ? 'portal' : 'email',
+    items: [
+      ...(save ? [['email', 'Email only']] : []),
+      ['portal', 'Portal announcement only'], ['both', 'Email and portal announcement'],
+    ],
+  }) : null
+  const method = delivery?.querySelector('select')
   const editor = form((data, _, control) => {
+    if (method && method.value !== 'email') {
+      return announce({ role: value(data, 'role'), subject: value(data, 'subject'),
+        body: value(data, 'body'), email: method.value === 'both' }, editor)
+    }
     const action = control?.value === 'draft' ? 'draft' : value(data, 'timing') === 'later' ? 'schedule' : 'send'
     const to = recipientList(value(data, 'to'))
     const groups = data.getAll('roles')
@@ -233,14 +247,46 @@ function composer({ draft = {}, settings, save, cancel, discard }) {
     }
     if (action === 'schedule' && time.value) payload.scheduledAt = new Date(time.value).toISOString()
     return save(payload, files, editor)
-  }, recipients(draft, settings.contacts), settings.templates.length ? templates : null,
-  subject, message, settings.signature ? stack(helper('Shared signature'),
-    paragraph(settings.signature, 'mail-signature multiline')) : null,
-  attachmentPicker(files, dirty),
-  node('div', { className: 'fields two' }, timing, schedule),
-  row(send, submit('Save draft', {
-    className: 'button secondary', name: 'intent', value: 'draft', formNoValidate: true,
-  }), small('Cancel', cancel), discard ? small('Move to trash', discard, 'danger') : null))
+  })
+  const emailFields = save ? [
+    recipients(draft, settings.contacts), ...(settings.templates.length ? [templates] : []),
+    subject, message, ...(settings.signature ? [stack(helper('Shared signature'),
+      paragraph(settings.signature, 'mail-signature multiline'))] : []),
+    attachmentPicker(files, dirty), node('div', { className: 'fields two' }, timing, schedule),
+    row(send, submit('Save draft', {
+      className: 'button secondary', name: 'intent', value: 'draft', formNoValidate: true,
+    }), small('Cancel', cancel), discard ? small('Move to trash', discard, 'danger') : null),
+  ] : []
+  const audience = field('Audience', 'role', {
+    type: 'select', required: true,
+    items: [['', 'Choose an approved group'], ...audiences.map(key => [key, roles[key].plural])],
+  })
+  const publish = submit('Post announcement')
+  const actions = row(publish, small('Cancel', cancel))
+  const fields = node('div', { className: 'stack' })
+  const hint = helper('')
+  function showMethod() {
+    const mode = method?.value || 'email'
+    const email = mode === 'email'
+    subject.querySelector('input').maxLength = email ? 160 : 150
+    message.querySelector('textarea').maxLength = email ? 20000 : 5000
+    if (email) {
+      hint.textContent = 'Send from ' + settings.address + '. This message stays out of participant portals.'
+      fields.replaceChildren(...emailFields)
+    } else {
+      const both = mode === 'both'
+      hint.textContent = both
+        ? 'Post in the selected group’s portal and email each approved participant now.'
+        : 'Post in the selected group’s portal. No email will be sent.'
+      publish.textContent = both ? 'Post and email' : 'Post announcement'
+      fields.replaceChildren(audience, subject, message,
+        helper('Announcements include the subject and message only. Choose one group per post.'), actions)
+    }
+  }
+  if (delivery) editor.append(delivery, hint)
+  editor.append(fields)
+  method?.addEventListener('change', showMethod)
+  showMethod()
   editor.classList.add('mail-compose')
   editor.addEventListener('input', dirty)
   editor.addEventListener('change', dirty)
@@ -293,7 +339,7 @@ function preferences(settings, save, cancel) {
   return editor
 }
 
-export function mailboxPanel({ workspace, api }) {
+export function mailboxPanel({ workspace, api, audiences = [] }) {
   const { city, edition, archived, year } = workspace
   const scope = { slug: city.slug, edition, ...(archived ? { year } : {}) }
   const query = extra => '?' + new URLSearchParams({ ...scope, ...extra })
@@ -324,7 +370,10 @@ export function mailboxPanel({ workspace, api }) {
       await task()
     } catch (error) {
       report(error.message || 'Could not complete the mailbox request. Please try again.', true)
-      if (!list) body.replaceChildren(row(small('Try again', () => showList())))
+      if (!list && workspace.mailbox && !body.querySelector('form')) {
+        body.replaceChildren(row(small('Try again', () => showList()),
+          audiences.length ? small('Announcements', showAnnouncements) : null))
+      }
     } finally {
       body.inert = false
       body.removeAttribute('aria-busy')
@@ -377,6 +426,7 @@ export function mailboxPanel({ workspace, api }) {
     search.querySelector('select')?.addEventListener('change', () => search.requestSubmit())
     const heading = mast(archived ? 'Communications archive' : 'Communications',
       !archived ? button([icon('write'), 'Compose'], { onclick: () => compose() }) : null,
+      audiences.length ? small('Announcements', showAnnouncements, 'secondary') : null,
       !archived ? small('Templates & signature', editSettings) : null,
       small([icon('refresh'), 'Refresh'], () => showList()))
     const filtered = q || filter !== 'all'
@@ -416,7 +466,63 @@ export function mailboxPanel({ workspace, api }) {
     replace(mast('Templates & signature', back()), helper('These settings apply to the whole event committee.'), editor)
   }
 
-  function compose(draft, item) {
+  function showAnnouncements() {
+    if (!leave()) return
+    report('')
+    const items = (workspace.announcements || []).filter(item => audiences.includes(item.role))
+    const controls = row(workspace.mailbox ? back() : null,
+      !archived ? button([icon('write'), 'New announcement'], { onclick: () => compose(null, null, true) }) : null)
+    const history = items.map(item => {
+      const { sent, failed, pending, sending, unknown } = item.delivery || {}
+      const progress = sent || failed || pending || sending || unknown
+      return node('article', { className: 'record stack compact' },
+        spread(node('strong', {}, roles[item.role].plural), node('time', { dateTime: item.createdAt }, timestamp(item.createdAt))),
+        title(item.subject), paragraph(item.body, 'multiline'),
+        helper(progress ? 'Portal · Email · ' + deliveryText(item.delivery) : 'Portal · No emails sent'),
+        !archived && pending && !sending ? row(small('Resume email delivery',
+          () => publishAnnouncement({ action: 'resume', id: item.id, role: item.role }), 'secondary')) : null)
+    })
+    replace(spread(node('h2', {}, 'Announcements'), controls),
+      helper(archived ? 'Announcements from this event year are read only.' :
+        'Approved participants can read these posts under Organizer updates in their portal.'),
+      history.length ? node('div', { className: 'record-list' }, history) : helper('No announcements yet.'))
+  }
+
+  function publishAnnouncement(payload, editor) {
+    return run(async () => {
+      if (archived || !audiences.includes(payload.role)) throw new Error('Choose an approved group.')
+      if (editor) {
+        if (!payload.subject || !payload.body) throw new Error('Enter a subject and message.')
+        if (payload.subject.length > 150 || payload.body.length > 5000) {
+          throw new Error('Announcements allow 150 characters in the subject and 5,000 in the message.')
+        }
+      }
+      report(editor ? 'Posting announcement…' : 'Resuming email delivery…')
+      let item = await api('announcement', { ...scope, ...payload })
+      if (editor) delete editor.dataset.unsaved
+      // Preserve the last confirmed batch if a later request fails. The
+      // server tracks reserved recipients, so resuming never reposts the text.
+      try {
+        while (item.delivery?.pending && !item.delivery.sending) {
+          report('Announcement posted. Keep this tab open while emails are sent. ' + deliveryText(item.delivery))
+          item = await api('announcement', { ...scope, action: 'resume', role: item.role, id: item.id })
+        }
+      } finally {
+        workspace.announcements = [item, ...(workspace.announcements || []).filter(post => post.id !== item.id)]
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        showAnnouncements()
+      }
+      const delivery = item.delivery || {}
+      let status = 'Announcement posted.'
+      if (payload.email || payload.action === 'resume') {
+        status += delivery.sent || delivery.failed || delivery.unknown || delivery.sending
+          ? ' Email · ' + deliveryText(delivery) : ' No eligible email recipients.'
+      }
+      report(status, !!(delivery.failed || delivery.unknown))
+    })
+  }
+
+  function compose(draft, item, portalFirst = false) {
     const context = stack()
     const review = small('Review latest messages', () => run(async () => {
       const current = await get({ id: draft.replyTo })
@@ -467,11 +573,20 @@ export function mailboxPanel({ workspace, api }) {
       await load(select(next), notice)
       if (['failed', 'partial'].includes(result.status)) report(result.failure || notice, true)
     })
-    const editor = composer({ draft, settings: list, save: submitMail, cancel: () => showList(),
+    const modes = !draft && !item ? audiences : []
+    const cancel = portalFirst ? showAnnouncements : () => showList()
+    const editor = composer({ draft: draft || {}, settings: list || { templates: [] },
+      save: list ? submitMail : null, cancel, audiences: modes, announce: publishAnnouncement, portalFirst,
       discard: item ? () => {
         if (confirm('Move this shared draft to Trash and discard unsaved changes?')) modify(item, 'trash')
       } : null,
     })
+    if (modes.length) {
+      report('')
+      replace(spread(node('h2', {}, 'New message'),
+        portalFirst ? small([icon('back'), 'Announcements'], cancel) : back()), editor)
+      return
+    }
     replace(mast(item ? 'Edit draft' : draft?.replyTo ? 'Reply' : 'New email', back()),
       draft?.replyTo ? stack(row(review), context) : null,
       helper('This sends a direct email from the committee, separate from private chat.'), editor)
@@ -603,7 +718,11 @@ export function mailboxPanel({ workspace, api }) {
     if (messages) messages.open = true
   }
 
-  body.append(helper('Loading messages…'))
-  showList()
+  if (workspace.mailbox) {
+    body.append(helper('Loading messages…'))
+    showList()
+  } else {
+    showAnnouncements()
+  }
   return root
 }

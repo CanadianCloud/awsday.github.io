@@ -322,7 +322,7 @@ test('browser workflow from city request to participant access and published spe
     ['Speakers', 'Speaker proposals', 'Speaker tools'],
   ]);
   assert.deepEqual(await menu.locator(':scope > button').allTextContents(), [
-    'Communications', 'Updates and email', 'Evaluations', 'Attendee app', 'Feeds and embeds', 'Permissions',
+    'Communications', 'Evaluations', 'Attendee app', 'Feeds and embeds', 'Permissions',
   ]);
   assert.equal(await menu.locator('[aria-current="page"]').innerText(), 'Event website');
   const operations = menu.locator('summary').filter({ hasText: 'Operations' });
@@ -425,13 +425,15 @@ test('browser workflow from city request to participant access and published spe
   await task.locator('[name=due]').fill('2027-03-30T16:00');
   await task.getByRole('button', { name: 'Save task' }).click();
   await organizer.getByText('Print badges', { exact: true }).waitFor();
-  await organizer.getByRole('button', { name: 'Updates and email' }).click();
+  await menu.getByRole('button', { name: 'Communications' }).click();
+  await organizer.getByRole('button', { name: 'Compose', exact: true }).click();
+  await organizer.getByRole('combobox', { name: 'Delivery', exact: true }).selectOption({ label: 'Email and portal announcement' });
+  await organizer.getByRole('combobox', { name: 'Audience', exact: true }).selectOption({ label: 'Volunteers' });
   await organizer.getByLabel('Subject').fill('Volunteer update');
   await organizer.getByLabel('Message', { exact: true }).fill('Registration opens at 08:30.');
-  await organizer.getByLabel('Also email approved participants in this role').check();
-  await organizer.getByRole('button', { name: 'Post update' }).click();
-  await organizer.getByText(/Update posted/).waitFor();
-  assert.ok(mailbox.some(item => item.to === volunteerEmail && item.subject.includes('Volunteer update')));
+  await organizer.getByRole('button', { name: 'Post and email', exact: true }).click();
+  await organizer.getByText('Registration opens at 08:30.', { exact: true }).waitFor();
+  assert.deepEqual(mailbox.filter(item => item.subject.includes('Volunteer update')).map(item => item.to), [volunteerEmail]);
 
   await volunteer.reload();
   await volunteer.getByText('Registration opens at 08:30.').waitFor();
@@ -646,6 +648,10 @@ test('browser workflow from city request to participant access and published spe
   assert.equal(await archiveMenu.getByRole('button', { name: 'Permissions' }).count(), 0);
   await coOrganizer.getByText('Val Volunteer', { exact: true }).waitFor();
   assert.equal(await coOrganizer.getByRole('button', { name: 'Save review' }).count(), 0);
+  await archiveMenu.getByRole('button', { name: 'Archived communications' }).click();
+  await coOrganizer.getByRole('button', { name: 'Announcements', exact: true }).click();
+  await coOrganizer.getByText('Registration opens at 08:30.', { exact: true }).waitFor();
+  assert.equal(await coOrganizer.getByRole('button', { name: /^(Compose|New announcement|Resume email delivery)$/ }).count(), 0);
   await speaker.goto('https://halifax.awsday.org/');
   await speaker.getByText('Coming soon', { exact: true }).waitFor();
   await speaker.locator('footer a[href$="/past-events/2027/"]').click();

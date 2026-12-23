@@ -39,7 +39,7 @@ const permissions = {
   sponsor: ['Sponsors', 'Manage sponsorship applications and sponsor communications.'],
   volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
   operations: ['Committee operations', 'Plan tasks, meetings and event-day duties. All committee members can see the plan and update their assigned tasks.'],
-  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email groups of approved participants. Private portal conversations require the relevant group permission.'],
+  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email or post announcements to all approved groups. Private portal conversations require the relevant group permission.'],
 }
 const exclusive = {
   evaluator: ['Evaluator', 'Vote in assigned review plans without access to applications or committee records.'],
@@ -739,63 +739,12 @@ function applicationReview(record) {
   )
 }
 
-function deliverySummary(delivery) {
-  const { sent = 0, failed = 0, pending = 0, sending = 0, unknown = 0 } = delivery || {}
-  return sent + ' sent, ' + failed + ' failed' + (pending ? ', ' + pending + ' pending' : '') +
-    (sending ? ', ' + sending + ' in progress' : '') + (unknown ? ', ' + unknown + ' unconfirmed' : '') + '.'
-}
-
-async function sendBatches(body) {
-  let result = await api('announcement', body)
-  while (result.delivery?.pending && !result.delivery.sending) {
-    notify('Sending emails. ' + deliverySummary(result.delivery))
-    result = await api('announcement', { slug, edition: state.workspace.edition, action: 'resume', role: result.role, id: result.id })
-  }
-  return result
-}
-
 function announcementList(items) {
   return node('div', { className: 'record-list' }, items.map(item =>
     node('article', { className: 'record stack compact' },
       node('div', { className: 'row spread' }, node('h3', {}, item.subject), dateLabel(item.createdAt)),
       paragraph(item.body, 'multiline'),
-      item.delivery ? paragraph('Email delivery: ' + deliverySummary(item.delivery), 'subtle') : null,
-      item.delivery?.pending && !item.delivery.sending && !state.workspace.archived ?
-        button('Resume email delivery', { className:'button secondary', onclick:()=>action(
-          () => sendBatches({ slug, edition:state.workspace.edition, action:'resume', role:item.role, id:item.id }), refresh) }) : null,
     )))
-}
-
-function communicationPanel(workspace) {
-  if (workspace.archived) return panel('Organizer updates',
-    workspace.announcements?.length ? announcementList(workspace.announcements) : empty('No updates were posted that year.'))
-  const audiences = Object.keys(roles).filter(role => can(workspace, role) || can(workspace, 'communications'))
-  return panel('Message approved participants',
-    paragraph('Approved participants see the update in their portal. Select the email option to send it to them directly.', 'subtle'),
-    form(data => action(() => sendBatches({
-      slug, edition: workspace.edition,
-      role: value(data, 'role'),
-      subject: value(data, 'subject'),
-      body: value(data, 'body'),
-      email: data.has('email'),
-    }), async item => {
-      await refresh()
-      notify('Update posted.' + (data.has('email') ? ' Email: ' + deliverySummary(item?.delivery) : ''), item?.delivery?.failed > 0)
-    }),
-    field('Audience', 'role', {
-      type: 'select',
-      items: audiences.map(key => [key, roles[key].plural]),
-      value: audiences[0],
-    }),
-    field('Subject', 'subject', { required: true, maxLength: 150 }),
-    field('Message', 'body', { type: 'textarea', required: true, maxLength: 5000 }),
-    checkbox('Also email approved participants in this role', 'email'),
-    node('div', { className: 'row' }, button('Post update', { type: 'submit' }))),
-    workspace.announcements?.length ? node('div', { className: 'stack line' },
-      node('h3', {}, 'Previous updates'),
-      announcementList(workspace.announcements),
-    ) : null,
-  )
 }
 
 function confirmTransfer(workspace, owner, recipient) {
@@ -965,15 +914,17 @@ function workspaceMenu(sections) {
 
 function organizerView(workspace) {
   const archive = workspace.archived
-  const mailLabel = count => archive ? 'Archived mail' : 'Communications' + (count ? ' (' + count + ')' : '')
+  const mailLabel = count => archive ? 'Archived communications' : 'Communications' + (count ? ' (' + count + ')' : '')
   const allowedRoles = Object.keys(roles).filter(key => can(workspace, key))
+  const audiences = can(workspace, 'communications') ? Object.keys(roles) : allowedRoles
   const limited = workspace.permissions?.find(key => exclusive[key])
   const tools = toolsFor(workspace)
   const sections = [
     can(workspace, 'website') && ['event', archive ? 'Event archive' : 'Event website'],
     workspace.mailbox && ['mailbox', mailLabel(workspace.mailbox.unread)],
     ...allowedRoles.map(role => [role, role === 'speaker' ? 'Speaker proposals' : roles[role].plural]),
-    (allowedRoles.length || can(workspace, 'communications')) && ['updates', archive ? 'Past updates' : 'Updates and email'],
+    // Keep the role page as the landing page for leads without shared mail access.
+    !workspace.mailbox && audiences.length && ['mailbox', mailLabel()],
     (can(workspace, 'speaker') || limited === 'evaluator') && ['evaluations', 'Evaluations'],
     can(workspace, 'speaker') && ['desk', 'Speaker tools'],
     can(workspace, 'speaker') && !archive && ['schedule', 'Schedule builder'],
@@ -1026,12 +977,12 @@ function organizerView(workspace) {
       editor,
     )
   } else if (selected === 'mailbox') {
-    workspace.onMailUnread = count => {
+    if (workspace.mailbox) workspace.onMailUnread = count => {
       if (!Number.isInteger(count)) return
       workspace.mailbox.unread = count
       navigation.querySelector('#nav-mailbox').textContent = mailLabel(count)
     }
-    page = mailboxPanel(tools)
+    page = mailboxPanel({ ...tools, audiences })
   } else if (selected === 'desk') {
     page = deskPanel(tools)
   } else if (selected === 'schedule') {
@@ -1050,8 +1001,6 @@ function organizerView(workspace) {
         await refresh()
         notify(message)
       }) })
-  } else if (selected === 'updates') {
-    page = communicationPanel(workspace)
   } else if (selected === 'team') {
     page = teamPanel(workspace)
   } else {
