@@ -73,7 +73,7 @@ For a domain delegated outside Route 53, use its provider's equivalent apex alia
 
 ## Committee email and Google Workspace
 
-The domain MX stays on Google Workspace. Keep `support@awsday.org` as an active Gmail mailbox or group. Each approved city owns the matching address, such as `ottawa@awsday.org`, with no Google license or password per city. Keep the local part free in Workspace and reserve service names. The City Owner and Master Admin can grant **Communications** under **Organizer team → Edit responsibilities**. This grants shared mailbox access including private email recipients and attachments. Reading an application's private portal conversation also requires its participant role permission.
+The domain MX stays on Google Workspace. Keep `support@awsday.org` as an active Gmail mailbox or group. Each approved city owns the matching address, such as `ottawa@awsday.org`, with no Google license or password per city. Keep the local part free in Workspace and reserve service names. The City Owner and Master Admin can grant **Communications** under **Permissions → Edit responsibilities**. This grants shared mailbox access including private email recipients and attachments. Reading an application's private portal conversation also requires its participant role permission.
 
 ### Deployment
 

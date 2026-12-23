@@ -814,7 +814,7 @@ function teamPanel(workspace) {
       }),
     ) : null,
   ))
-  return panel('Organizer team',
+  return panel('Permissions',
     members.length ? node('div', { className: 'record-list' }, members) : empty('There are no team members to show.'),
     canManage && !team.some(member => member.role === 'organizer')
       ? paragraph('Add a Co-organizer before transferring ownership of this city.', 'subtle') : null,
@@ -826,6 +826,51 @@ function teamPanel(workspace) {
     ) : null,
     canManage ? githubPanel(workspace, api, action, notify) : null,
   )
+}
+
+const collapsedGroups = new Set()
+
+function workspaceMenu(sections) {
+  // Group only the authorized pages. Keep the original order for the default page.
+  const remaining = new Map(sections)
+  function takePage(key) {
+    const title = remaining.get(key)
+    if (!title) return null
+    remaining.delete(key)
+    return button(title, {
+      id: key === 'mailbox' ? 'nav-mailbox' : null,
+      'aria-current': state.workspaceTab === key ? 'page' : null,
+      onclick() {
+        if (key === state.workspaceTab || !mayLeaveEditor()) return
+        state.workspaceTab = key
+        notices.replaceChildren()
+        view()
+        content.querySelector('[aria-current="page"]')?.focus()
+      },
+    })
+  }
+
+  function group(label, ...keys) {
+    const pages = keys.map(takePage).filter(Boolean)
+    if (!pages.length) return null
+    return node('details', {
+      className: 'nav-group',
+      open: keys.includes(state.workspaceTab) || !collapsedGroups.has(label),
+      ontoggle({ currentTarget }) {
+        if (!currentTarget.isConnected) return
+        if (currentTarget.open) collapsedGroups.delete(label)
+        else collapsedGroups.add(label)
+      },
+    }, node('summary', {}, label), node('div', { className: 'nav-children' }, pages))
+  }
+
+  return [
+    group('Public Facing', 'event', 'schedule', 'meetups', 'years'),
+    takePage('mailbox'),
+    group('Operations', 'volunteer', 'sponsor', 'operations'),
+    group('Speakers', 'speaker', 'desk'),
+    ...Array.from(remaining.keys(), takePage),
+  ]
 }
 
 function organizerView(workspace) {
@@ -847,7 +892,7 @@ function organizerView(workspace) {
     (!limited || limited === 'reader') && ['operations', 'Committee'],
     (can(workspace, 'website') || limited === 'developer') && ['publish', 'Feeds and embeds'],
     !archive && workspace.canManageTeam && ['years', 'Event years'],
-    !limited && !archive && ['team', 'Organizer team'],
+    !limited && !archive && ['team', 'Permissions'],
   ].filter(Boolean)
   if (!sections.some(([key]) => key === state.workspaceTab)) state.workspaceTab = sections[0][0]
   const navigation = node('aside', { className: 'panel nav-panel' },
@@ -856,18 +901,7 @@ function organizerView(workspace) {
       archive ? link('Back to current event', portalUrl(slug)) : null,
       workspace.masterAdmin ? link('All city workspaces', '/organize/') : null,
       workspace.masterAdmin ? link('Review city requests', '/organize/?admin=1') : null,
-      sections.map(([key, title]) => button(title, {
-        id: key === 'mailbox' ? 'nav-mailbox' : null,
-        'aria-current': state.workspaceTab === key ? 'page' : null,
-        onclick() {
-          if (key === state.workspaceTab) return
-          if (!mayLeaveEditor()) return
-          state.workspaceTab = key
-          notices.replaceChildren()
-          view()
-          content.querySelector('[aria-current="page"]')?.focus()
-        },
-      })),
+      workspaceMenu(sections),
     ),
   )
   let page

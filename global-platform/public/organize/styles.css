@@ -143,6 +143,24 @@ a { color: inherit; text-underline-offset: .22em; }
 .nav-panel a, .nav-panel button { display: block; background: transparent; text-align: left; color: var(--dark); border: 0; text-decoration: none; font-weight: 850; padding: .65rem .95rem; border-radius: .7rem; }
 .nav-panel a:hover, .nav-panel button:hover, .nav-panel [aria-current="page"] { background: var(--green-soft); }
 .nav-panel [aria-current="page"] { font-weight: 1000; color: var(--green); }
+.nav-group { min-width: 0; }
+.nav-group > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  min-height: 2.75rem; padding: .55rem .95rem; border-radius: .7rem;
+  color: var(--green); font-weight: 900; cursor: pointer; list-style: none;
+}
+.nav-group > summary::-webkit-details-marker { display: none; }
+.nav-group > summary::after {
+  content: ""; width: .5rem; height: .5rem; flex: none; margin-right: .2rem;
+  border-right: 2px solid; border-bottom: 2px solid; transform: rotate(-45deg);
+}
+.nav-group[open] > summary::after { transform: translateY(-.1rem) rotate(45deg); }
+.nav-group > summary:hover, .nav-group:not([open]):has([aria-current]) > summary { background: var(--green-soft); }
+.nav-children {
+  display: grid; gap: .1rem; margin: 0 0 .25rem 1rem;
+  padding-left: .45rem; border-left: 2px solid var(--border);
+}
+.nav-children button { min-height: 2.35rem; padding: .45rem .75rem; font-size: .94rem; font-weight: 700; }
 
 .fields { display: grid; gap: 1rem; }
 .fields.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -250,6 +268,7 @@ fieldset > legend { padding-inline: .4rem; }
 
 @media (min-width: 54.01rem) and (min-height: 42rem) {
   .nav-panel { position: sticky; top: 1rem; }
+  .nav-panel:has(.nav-group) { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 }
 
 @media (max-width: 54rem) {
@@ -263,6 +282,9 @@ fieldset > legend { padding-inline: .4rem; }
   .nav-panel nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.2rem), 1fr)); gap: .3rem; }
   .nav-panel a, .nav-panel button { display: flex; align-items: center; justify-content: flex-start; min-height: 2.75rem; padding: .45rem; font-size: .9rem; line-height: 1.28; overflow-wrap: anywhere; }
   .nav-panel [aria-current="page"] { font-weight: 900; }
+  .nav-group, #nav-mailbox { grid-column: 1 / -1; }
+  .nav-group > summary { padding: .45rem; font-size: .95rem; }
+  .nav-children { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr)); margin-left: .5rem; }
 }
 
 @media (max-width: 37rem) {
