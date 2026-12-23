@@ -23,7 +23,7 @@ export function passwordLogin({ api, action, refresh }) {
     field('Account email', 'passwordEmail', { type: 'email', required: true, autocomplete: 'username', maxLength: 254 }),
     field('Password', 'password', { type: 'password', required: true, autocomplete: 'current-password', maxLength: 512 }),
     row(submit('Use password')),
-    paragraph('Forgot your password? Sign in with an email code and open Password settings on the portal home page.', 'helper')))
+    paragraph('Forgot your password? Sign in with an email code, then open Profiles → Your Community Days → Password settings.', 'helper')))
   })
 }
 

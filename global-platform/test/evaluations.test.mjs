@@ -235,7 +235,8 @@ test('browser review, speaker profile and password flows on desktop and mobile',
     await page.getByText('All assigned reviews are complete.').waitFor()
     await fits()
 
-    await page.goto(origin + '/organize/?library=1')
+    await select('Profiles')
+    await page.getByRole('link', { name: 'My talks and profile' }).click()
     await click('Talk library')
     await select('Add a talk')
     await fill('title', 'Private proposal')
@@ -256,7 +257,8 @@ test('browser review, speaker profile and password flows on desktop and mobile',
     await page.getByText('Biographie', { exact: true }).waitFor()
     await fits()
 
-    await page.goto(origin + '/organize/')
+    await select('Profiles')
+    await page.getByRole('link', { name: 'Your Community Days' }).click()
     await select('Password settings')
     const password = 'Many happy library visitors!'
     await fill('password', password)
@@ -265,10 +267,12 @@ test('browser review, speaker profile and password flows on desktop and mobile',
     await page.getByText(/Password saved/).waitFor()
     await click('Sign out')
     await select('Sign in with a password')
+    assert.equal(page.url(), origin + '/organize/')
     await fill('passwordEmail', reviewerEmail)
     await fill('password', password)
     await click('Use password')
-    await page.getByRole('button', { name: 'Sign out' }).waitFor()
+    await page.getByText('All assigned reviews are complete.').waitFor()
+    assert.equal(page.url(), origin + '/organize/?city=' + slug)
     await fits()
     await page.close()
   }
