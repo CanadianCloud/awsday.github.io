@@ -206,7 +206,12 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   await click('Compose');
   await panel.getByText('Select event contacts').click();
   await panel.getByLabel(/Jordan/).check();
-  await panel.getByLabel('Volunteers', { exact: true }).check();
+  const groups = panel.getByRole('group', { name: 'Email groups', exact: true });
+  await groups.getByText(/participants approved at send time/).waitFor();
+  for (const name of ['Volunteers', 'Sponsors', 'Speakers']) {
+    await groups.getByRole('checkbox', { name, exact: true }).waitFor();
+  }
+  await groups.getByRole('checkbox', { name: 'Volunteers', exact: true }).check();
   await panel.getByLabel('Use a template').selectOption({ label: 'Briefing' });
   await panel.locator('[type=file]').setInputFiles({
     name: 'briefing.txt', mimeType: 'text/plain', buffer: Buffer.from('West entrance'),

@@ -38,7 +38,7 @@ const permissions = {
   sponsor: ['Sponsors', 'Manage sponsorship applications and sponsor communications.'],
   volunteer: ['Volunteers', 'Manage volunteer applications and volunteer communications.'],
   operations: ['Committee operations', 'Plan tasks, meetings and event-day duties. All committee members can see the plan and update their assigned tasks.'],
-  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email approved groups. Private portal conversations require the relevant group permission.'],
+  communications: ['Communications', 'Read and send shared city mail, manage drafts and templates, and email groups of approved participants. Private portal conversations require the relevant group permission.'],
 }
 const exclusive = {
   evaluator: ['Evaluator', 'Vote in assigned review plans without access to applications or committee records.'],
