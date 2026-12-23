@@ -14,7 +14,7 @@ const photoPath = /^\/photos\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-
 const assetPath = /^\/assets(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/;
 const rootFiles = new Set([
   '/favicon.svg', '/favicon.ico', '/robots.txt', '/sitemap.xml',
-  '/styles.css', '/site.css', '/app.js', '/site.js', '/city.css', '/carousel.js', '/homepage.css', '/homepage.js',
+  '/styles.css', '/site.css', '/app.js', '/site.js', '/city.css', '/carousel.js', '/homepage.css', '/homepage.js', '/alerts.js', '/alerts.css',
 ]);
 const workspaceAsset = /^\/organize\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:css|js|mjs|svg|png)$/;
 const mimeTypes = {

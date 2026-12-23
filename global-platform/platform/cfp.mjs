@@ -137,18 +137,24 @@ export function createCfp({ store, getCity, getOrganizer, now, auth, mailer, sen
 
   // Submission counts and the form revision are guarded in the same transaction
   // as the proposal. Count pre-existing applications on first use as well.
-  async function prepare({ user, body, city, pk, row, open }) {
+  async function prepare({ user, body, city, pk, row, open, invited = false }) {
     const settings = await config(pk);
     checkForm(body, settings);
-    must(open || lateAllowed(settings, body.late), 409, 'The call for speakers is closed.');
+    must(invited || open || lateAllowed(settings, body.late), 409, 'The call for speakers is closed.');
     const lock = 'CFP_LIMIT#' + hash(user.email);
     const previous = await store.get(pk, lock);
     const existing = (await store.list(pk, 'APPLICATION#' + hash(user.email) + '#'))
       .filter(item => item.role === 'speaker' && !item.withdrawnAt);
+    // A direct submission with a different title may have arrived after
+    // the invitation was opened. The limit record guards the remaining race.
+    must(!invited || !existing.length, 409, 'You have already applied as a speaker for this event.');
     must(!settings.maxSubmissions || existing.length < settings.maxSubmissions,
       409, 'You have reached the submission limit for this event.');
     const emails = addresses(body.coSpeakers, user, settings.maxCoSpeakers);
-    const data = await responses({ store, pk, user, body, settings });
+    // An invitation submits the existing talk as-is. Do not invent answers
+    // or consent to event-specific questions on the speaker's behalf.
+    const data = invited ? { answers: {}, labels: {}, sharedAnswers: [], writes: [] }
+      : await responses({ store, pk, user, body, settings });
     const writes = [
       guard(pk, settingsKey, settings),
       { pk, sk: lock, version: previous?.version ?? null, item: { version: randomUUID() } },

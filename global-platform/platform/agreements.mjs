@@ -160,6 +160,14 @@ function updateDocument({ row, user, body, manager, city, event, now }) {
 export async function agreementUpdate(context) {
   const { user, body, manager, event, row, team, now } = context;
   must(['sponsor', 'volunteer'].includes(row.role), 400, 'Choose a sponsor or volunteer application.');
+  // A logo submitted during review is private. It never creates a listing,
+  // changes billing details or implies permission to publish the image.
+  if (body.action === 'sponsorLogo') {
+    must(row.role === 'sponsor' && row.email === user.email && !row.withdrawnAt &&
+      ['submitted', 'shortlisted'].includes(row.status), 403, 'Only the pending sponsor can save this logo.');
+    const [entry] = validateEvent({ title: 'Logo', sponsors: [{ name: 'Company', logoUrl: body.logoUrl }] }).sponsors;
+    return { ...row, pendingLogoUrl: entry.logoUrl };
+  }
   must(row.status === 'approved', 409, 'Only approved participants can complete onboarding.');
   switch (body.action) {
     case 'sponsorProfile':

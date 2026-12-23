@@ -38,8 +38,10 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
 
   async function uploadedBy(user, body) {
     const { city, row, guards } = await access(user, body);
-    must(row.email === user.email && row.status === 'approved' && ['speaker', 'sponsor'].includes(row.role),
-      403, 'Only approved speakers and sponsors can upload profile images.');
+    const logo = body.purpose === 'sponsorLogo' && row.role === 'sponsor' &&
+      ['submitted', 'shortlisted'].includes(row.status) && !row.withdrawnAt;
+    must(row.email === user.email && (logo || (row.status === 'approved' && ['speaker', 'sponsor'].includes(row.role))),
+      403, 'This application does not allow image uploads.');
     return { city, guards: [...guards, checkVersion(row)], member: user, applicationId: row.id };
   }
 
@@ -76,8 +78,8 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     const team = body.action === 'assignment' && manager ? await getTeam(city) : [];
     const handler = row.role === 'speaker' ? speakerUpdate : agreementUpdate;
     const changed = await handler({ ...ctx, store, team, event: saved.event, now: now() });
-    if (body.action === 'confirmSpeaker' || body.action === 'sponsorProfile') {
-      const url = changed.profile.photoUrl || changed.profile.logoUrl;
+    if (['confirmSpeaker', 'sponsorProfile', 'sponsorLogo'].includes(body.action)) {
+      const url = body.action === 'sponsorLogo' ? changed.pendingLogoUrl : changed.profile.photoUrl || changed.profile.logoUrl;
       const src = url && new URL(url);
       if (src && src.hostname === city.slug + '.' + publicDomain && src.pathname.startsWith('/photos/')) {
         const id = /^\/photos\/([a-f0-9-]+)\.jpg$/.exec(src.pathname)?.[1];

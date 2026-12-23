@@ -340,3 +340,36 @@ fieldset > legend { padding-inline: .4rem; }
 @media (max-height: 30rem) {
   .publish-actions { position: static; }
 }
+
+/* Personal applications stay grouped by role, then by event. */
+.role-sponsor { --role-tint: #e2edbf; }
+.role-speaker { --role-tint: #c8eaf7; }
+.role-volunteer { --role-tint: #fff0b8; }
+.role-jumps { display: flex; flex-wrap: wrap; gap: .5rem; }
+.role-jumps a.button { flex: 1; background: var(--role-tint); border-color: transparent; }
+.role-jumps a.button:hover { border-color: var(--green); }
+.personal-role { gap: .85rem; scroll-margin-top: 1.25rem; overflow-wrap: anywhere; }
+.personal-role + .personal-role { margin-top: .6rem; }
+.personal-role .role-heading {
+  display: flex; align-items: center; gap: .6rem; margin: 0;
+  font-size: clamp(1.6rem, 3vw, 1.95rem); letter-spacing: -.035em; line-height: 1.2; font-weight: 950;
+}
+.personal-role .role-heading::before {
+  content: ''; width: .65rem; height: 1.12em; border-radius: .5rem; background: var(--role-tint);
+}
+.personal-role > .general-card, .personal-role > .record {
+  min-width: 0; padding: clamp(1rem, 3vw, 1.45rem);
+  border-radius: 1.2rem; background: var(--white); border: 1px solid var(--border);
+}
+.personal-role > .general-card { border-color: transparent; background: var(--role-tint); }
+.personal-role > .invitation-card { border-color: var(--orange); }
+.personal-role h3 { font-size: 1.3rem; line-height: 1.25; margin: 0; }
+.personal-role a, .general-card summary { color: var(--green); font-weight: 825; }
+.personal-role summary { cursor: pointer; }
+.personal-role .record > .editor-options, .personal-role .record .panel { padding: .8rem; }
+.personal-role .record .panel { border-radius: .7rem; }
+@media (max-width: 37rem) {
+  .role-jumps { gap: .25rem; }
+  .role-jumps a.button { min-height: 2.75rem; padding-inline: .25rem; font-size: .875rem; }
+  .personal-role .record > .editor-options .editor-options { padding-inline: .55rem; }
+}

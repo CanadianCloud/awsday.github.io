@@ -18,6 +18,8 @@ import { meetupsPanel } from './meetups.js'
 import { demoPanel } from './demo.js'
 import { conversation } from './conversation.js'
 import { mailboxPanel } from './mailbox.js'
+import { participation, roleNavigation, roleOrder, roleSection } from './participation.js'
+import { recruitmentPanel } from './recruitment.js'
 import { eventEditor, portalEditor, profileImage } from './event-editor.js'
 import { githubPanel } from './github.js'
 import { archivedEvent, yearsPanel } from './years.js'
@@ -250,7 +252,7 @@ function openLinkedChat() {
   // Summary links contain only the event and role. Choose among the signed-in
   // applicant's own chats after the portal has loaded.
   if (role && location.hash === '#chat') {
-    const recent = [...content.querySelectorAll('details[data-chat-at]')]
+    const recent = [...content.querySelectorAll('#my-' + role + ' details[data-chat-at]')]
       .sort((a, b) => b.dataset.chatAt.localeCompare(a.dataset.chatAt))[0]
     if (recent) {
       recent.open = true
@@ -347,7 +349,8 @@ function workspaceChooser(cities) {
 }
 
 function roleCards(city, applications = [], applicationOpen = {}) {
-  return node('div', { className: 'role-cards' }, Object.entries(roles).map(([key, spec]) => {
+  return node('div', { className: 'role-cards' }, roleOrder.map(key => {
+    const spec = roles[key]
     const hasApplied = applications.some(app => app.role === key)
     const available = applicationOpen[key]
     return node('section', { className: 'tile' },
@@ -476,10 +479,17 @@ function globalView() {
     labelAndHeading('Profiles', 'Your Community Days')
     const events = state.me.personalCities ?? cities
     const managed = events.filter(city => city.organizer)
-    const participating = events.filter(city => !city.organizer)
+    const applications = state.me.participations || []
+    const participating = events.filter(city => !city.organizer && !applications.some(entry => entry.slug === city.slug))
+    contents.append(participation({ ...toolsFor(), renderActions(record, workspace) {
+      return node('div', { className: 'stack' },
+        applicationDetails(record),
+        workflow(record, workspace, false, false),
+        record.status === 'approved' && !record.withdrawnAt ? participantUpdates(record.role, workspace) : null)
+    } }))
     if (managed.length) contents.append(panel('Your event workspaces', cityList(managed, true)))
     if (participating.length) contents.append(panel('Events you’ve joined', cityList(participating, true)))
-    if (!events.length) contents.append(panel('Your events',
+    if (!events.length && !state.me.generalApplications?.length && !state.me.invitations?.length) contents.append(panel('Your events',
       empty('Once you’ve joined a city as an organizer or participant, it will appear here.'),
       node('div', { className: 'row' }, link('Request a city site', '/organize/?request=1', 'button'))))
     if (!admin) contents.append(passwordSettings(toolsFor()), federationPanel(toolsFor()))
@@ -574,9 +584,9 @@ function participantApplication(selectedRole) {
   node('div', { className: 'row' }, button(info.apply, { type: 'submit' })))
 }
 
-function saveFor(record, payload, message) {
+function saveFor(record, payload, message, workspace = state.workspace) {
   return action(() => api('participant', {
-    ...payload, slug, edition: state.workspace.edition, id: record.id, version: record.version,
+    ...payload, slug: workspace.city.slug, edition: workspace.edition, id: record.id, version: record.version,
   }), async result => {
     await refresh()
     const failed = result.emailSent === false
@@ -585,56 +595,94 @@ function saveFor(record, payload, message) {
   })
 }
 
-function workflow(record, workspace, manager) {
+function workflow(record, workspace, manager, includeChat = true) {
+  const slug = workspace.city.slug
   const options = {
     record, workspace, manager, archived: workspace.archived, email: state.me.email,
-    save: (payload, message) => saveFor(record, payload, message),
+    save: (payload, message) => saveFor(record, payload, message, workspace),
     imageField: (label, name, url) => profileImage(label, name, url, {
-      slug, upload: data => api('photo', { slug, edition: workspace.edition, id: record.id, data }),
+      slug, upload: data => api('photo', {
+        slug, edition: workspace.edition, id: record.id, data,
+        purpose: record.role === 'sponsor' ? 'sponsorLogo' : undefined,
+      }),
     }),
   }
   return [
     record.role === 'speaker' && manager ? editProposal({ ...toolsFor(workspace), record }) : null,
     record.role === 'speaker' ? cfpPanel({ ...toolsFor(workspace), record, manager }) : null,
     record.role === 'speaker' ? speakerPanel(options) : agreementPanel(options),
-    conversation({ record, workspace, manager, api }),
+    includeChat ? conversation({ record, workspace, manager, api }) : null,
+  ]
+}
+
+function participantUpdates(selectedRole, workspace) {
+  const resources = workspace.event?.roleInfo?.[selectedRole]
+  const announcements = (workspace.announcements || []).filter(announcement => announcement.role === selectedRole)
+  const chat = externalUrl(resources?.chatUrl)
+  return [
+    panel(roles[selectedRole].label + ' information',
+      resources?.instructions ? paragraph(resources.instructions, 'multiline') : empty('Organizers will add details here as the event approaches.'),
+      chat ? node('div', { className: 'row' }, link('Join the group chat', chat, 'button secondary')) : null,
+    ),
+    announcements.length ? panel('Organizer updates', announcementList(announcements)) : null,
+  ]
+}
+
+function applicationDetails(application) {
+  return [
+    dateLabel(application.createdAt),
+    application.track ? paragraph(application.track, 'subtle') : null,
+    application.details ? paragraph(application.details, 'multiline') : null,
+    application.feedback ? paragraph('Committee feedback · ' + application.feedback, 'multiline') : null,
   ]
 }
 
 function participantPanel(selectedRole, workspace) {
   const info = roles[selectedRole]
-  const applications = (workspace.applications || []).filter(application => application.role === selectedRole)
+  const applications = workspace.applications.filter(application => application.role === selectedRole)
   const eligible = applications.some(application => application.status === 'approved' && !application.withdrawnAt) ||
     (selectedRole === 'speaker' && workspace.cfp.coSessions?.some(item => item.me?.acceptedAt && !item.withdrawnAt && item.status === 'approved'))
-  const resources = workspace.event?.roleInfo?.[selectedRole]
-  const announcements = (workspace.announcements || []).filter(announcement => announcement.role === selectedRole)
-  const chat = externalUrl(resources?.chatUrl)
   const open = workspace.event?.applicationOpen?.[selectedRole] === true
   const existing = applications.map(application => node('article', { className: 'record stack compact' },
     node('div', { className: 'row spread' },
       node('h3', {}, application.title || 'Your application'),
       badge(application.status),
     ),
-    dateLabel(application.createdAt),
-    application.track ? paragraph(application.track, 'subtle') : null,
-    application.details ? paragraph(application.details, 'multiline') : null,
-    application.feedback ? paragraph('Committee feedback · ' + application.feedback, 'multiline') : null,
+    applicationDetails(application),
     workflow(application, workspace, false),
   ))
-  const apply = open && (selectedRole === 'speaker' || !existing.length)
-  return node('div', { className: 'stack' },
-    node('div', { className: 'row' }, link('All event roles', portalUrl(slug)), link('View event site', viewCityUrl(slug))),
-    paragraph('When the committee messages you in private chat, we email one summary to ' + state.me.email +
-      ' after the day ends in the event’s time zone. No new messages means no summary. Direct emails arrive separately.', 'helper'),
-    selectedRole === 'speaker' ? speakerAlert(workspace) : null,
-    existing.length ? panel(selectedRole === 'speaker' ? 'Your sessions' : 'Your application', existing) : null,
-    eligible ? panel(info.label + ' information',
-      resources?.instructions ? paragraph(resources.instructions, 'multiline') : empty('Organizers will add details here as the event approaches.'),
-      chat ? node('div', { className: 'row' }, link('Join the group chat', chat, 'button secondary')) : null,
-    ) : null,
-    eligible && announcements.length ? panel('Organizer updates', announcementList(announcements)) : null,
-    selectedRole === 'speaker' ? speakerApplication(toolsFor(workspace)) :
+  const apply = open && !existing.length
+  const speaker = selectedRole === 'speaker'
+  const proposal = speaker ? speakerApplication(toolsFor(workspace)) : null
+  return roleSection(selectedRole,
+    speaker ? speakerAlert(workspace) : null,
+    existing.length ? panel(speaker ? 'Your sessions' : 'Your application', existing) : null,
+    eligible ? participantUpdates(selectedRole, workspace) : null,
+    speaker ? (role === 'speaker' || !existing.length ? proposal :
+      node('details', { className: 'editor-options' }, node('summary', {}, 'Call for speakers and invitations'), proposal)) :
     apply ? panel(info.apply, participantApplication(selectedRole)) : !existing.length ? panel(info.plural, empty('Applications are closed.')) : null,
+  )
+}
+
+function eventParticipation(workspace) {
+  const applications = workspace.applications.filter(item => item.email === state.me.email)
+  const joined = roleOrder.filter(key => applications.some(item => item.role === key) ||
+    (key === 'speaker' && workspace.cfp?.coSessions?.length))
+  // A city application link always leads with its form, including when the
+  // same person is already participating in a different role at this event.
+  const keys = role ? [role, ...joined.filter(key => key !== role)] : joined
+  const personal = { ...workspace, applications }
+  labelAndHeading('AWS Community Day · ' + workspace.city.name,
+    role && keys.length === 1 ? roles[role].label + ' portal' : 'Event portal')
+  return node('div', { className: 'stack portal-content' },
+    node('div', { className: 'row spread' },
+      link('Your Community Days', '/organize/?profile=1'), link('View event site', viewCityUrl(slug))),
+    roleNavigation(keys),
+    applications.length ? paragraph('When the committee messages you in private chat, we email one summary to ' + state.me.email +
+      ' after the day ends in the event’s time zone. No new messages means no summary. Direct emails arrive separately.', 'helper') : null,
+    keys.map(key => participantPanel(key, personal)),
+    role ? node('div', { className: 'row' }, link('All event roles', portalUrl(slug))) :
+      panel('Find your event role', roleCards(workspace.city, applications, workspace.event?.applicationOpen)),
   )
 }
 
@@ -1015,6 +1063,7 @@ function organizerView(workspace) {
           notify(spec.label + ' settings saved.')
         })) : paragraph('A website editor must save event details before you can set up applications.', 'subtle'),
       archive ? null : paragraph(selected === 'speaker' ? 'Review proposals, invite speakers and reserve times. Confirmed talks with a time slot join the agenda automatically.' : 'Review applications and approve people to give them portal access.', 'subtle'),
+      !archive && workspace.event ? recruitmentPanel(tools, selected) : null,
       selected === 'speaker' ? cfpSettings(tools) : null,
       selected === 'speaker' && !archive && records.length ? bulkControl({ ...tools, records }) : null,
       spam.length ? node('details', { className: 'editor-options' },
@@ -1031,7 +1080,8 @@ function cityView() {
     labelAndHeading('AWS Day', 'City workspace unavailable')
     return panel('Choose a city', link('Return to the portal home', '/organize/'))
   }
-  const city = state.workspace?.city || state.publicInfo?.city
+  const workspace = state.workspace
+  const city = workspace?.city || state.publicInfo?.city
   const selected = role ? roles[role] : null
   if (!city) {
     labelAndHeading('AWS Day', 'City workspace')
@@ -1039,11 +1089,10 @@ function cityView() {
       ? panel('City workspace unavailable', empty('This city may still be preparing its website.'), link('Return to your portal', '/organize/'))
       : node('div', { className: 'login-layout' }, loginForm(), panel('Opening your city workspace', paragraph('Sign in to access any workspace that belongs to you.', 'subtle')))
   }
-  labelAndHeading('AWS Community Day · ' + city.name,
-    state.workspace?.archived ? state.workspace.year + ' archive'
-      : selected ? selected.label + ' portal' : state.workspace?.organizer ? cityRole(state.workspace) + ' workspace' : 'Event portal',
-    selected && !state.me ? 'Verify your email to continue.' : null)
+  const heading = 'AWS Community Day · ' + city.name
   if (!state.me) {
+    labelAndHeading(heading, selected ? selected.label + ' portal' : 'Event portal',
+      selected ? 'Verify your email to continue.' : null)
     return node('div', { className: 'login-layout' },
       loginForm(),
       panel('AWS Community Day ' + city.name,
@@ -1053,19 +1102,12 @@ function cityView() {
       ),
     )
   }
-  const workspace = state.workspace
   if (!workspace) return panel('City workspace unavailable', link('Return to your portal', '/organize/'))
-  if (workspace.organizer && (!selected || workspace.archived)) return organizerView(workspace)
-  if (selected) {
-    const ownApplications = workspace.organizer
-      ? (workspace.applications || []).filter(application => application.email === state.me.email)
-      : workspace.applications
-    return participantPanel(role, { ...workspace, applications: ownApplications })
+  if (workspace.organizer && (!selected || workspace.archived)) {
+    labelAndHeading(heading, workspace.archived ? workspace.year + ' archive' : cityRole(workspace) + ' workspace')
+    return organizerView(workspace)
   }
-  return panel('Find your event role',
-    link('View event site', viewCityUrl(slug)),
-    roleCards(city, workspace.applications || [], workspace.event?.applicationOpen),
-  )
+  return eventParticipation(workspace)
 }
 
 function view() {

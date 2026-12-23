@@ -344,3 +344,26 @@ test('approved participants upload private previews and withdrawal removes the p
   assert.equal(mail.length, before);
   assert.doesNotMatch(JSON.stringify(await applicant(workspace)), /Private speaker brief|Exhibit hall/);
 });
+
+test('pending sponsor logos stay private and separate from speaker uploads and chat', async () => {
+  const { applicant, speaker, sponsor, service, owner, committee } = await setup('speaker');
+  const data = 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, 1, 2, 3, 4, 5, 255, 217]).toString('base64');
+  const upload = { slug, id: sponsor.id, purpose: 'sponsorLogo', data };
+  await applicant('photo', { ...upload, id: speaker.id }, 403);
+  await owner('photo', upload, 403);
+  const { url } = await applicant('photo', upload);
+  const id = url.split('/').at(-1).slice(0, -4);
+  const save = { slug, id: sponsor.id, action: 'sponsorLogo', version: sponsor.version, logoUrl: url };
+  await owner('participant', save, 403);
+  const updated = await applicant('participant', save);
+  assert.equal(updated.pendingLogoUrl, url);
+  assert.equal(updated.status, 'submitted');
+  assert.equal(updated.profile, undefined);
+  assert.equal(await service.getPhoto(slug, id), null);
+  assert.doesNotMatch(JSON.stringify(await committee(workspace)), /pendingLogoUrl/);
+  await owner('message', { slug, id: sponsor.id, message: 'Your sponsor logo arrived' });
+  const { participations } = await applicant('me');
+  assert.equal(participations.find(r => r.role === 'sponsor').conversation.count, 1);
+  assert.equal(participations.find(r => r.role === 'speaker').conversation, undefined);
+  assert.doesNotMatch(JSON.stringify(participations), /Your sponsor logo arrived/);
+});

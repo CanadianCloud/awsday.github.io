@@ -29,7 +29,7 @@ function profilePanel({ record, workspace, manager, save, imageField, readOnly }
       field('Company name', 'name', { required: true, maxLength: 160, value: p?.name ?? record.title }),
       field('Company website', 'url', { type: 'url', maxLength: 700, value: p?.url, placeholder: 'https://…' }),
     ),
-    imageField('Company logo', 'logoUrl', p?.logoUrl || ''),
+    imageField('Company logo', 'logoUrl', p ? p.logoUrl || '' : record.pendingLogoUrl || ''),
     checkbox('Allow the organizers to publish our company name, website and logo with the sponsorship tier.', 'consent', p?.consent),
     paragraph('Billing details stay private to you, the sponsorship team and administrators. Leave out payment card and bank information.', 'helper'),
     pair(
@@ -179,6 +179,16 @@ function documents(context) {
 export function agreementPanel(options) {
   const { record, archived } = options
   const approved = record.status === 'approved'
+  if (!archived && record.role === 'sponsor' && !record.withdrawnAt &&
+      ['submitted', 'shortlisted'].includes(record.status)) {
+    if (!options.manager) return disclosure('Company logo', true,
+      paragraph('Your logo stays private during review. You can choose whether to publish it after approval.', 'helper'),
+      form(data => options.save({ action: 'sponsorLogo', logoUrl: value(data, 'logoUrl') }, 'Private company logo saved.'),
+        options.imageField('Company logo', 'logoUrl', record.pendingLogoUrl || ''), submit('Save company logo')))
+    const src = participantImage(record.pendingLogoUrl, options.workspace)
+    if (src) return disclosure('Private company logo', false,
+      node('img', { src, alt: record.title + ' logo', className: 'photo-preview', loading: 'lazy', referrerPolicy: 'no-referrer' }))
+  }
   if (!approved && !record.agreements?.length && !record.agreementDraft && !record.assignment && !record.sponsorship && !record.profile) return null
   const last = record.agreements?.at(-1)
   const pending = Boolean(last && !last.signedBy && !last.withdrawnBy)

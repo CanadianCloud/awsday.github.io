@@ -2,6 +2,22 @@
 
 AWS Day gives local AWS community organizers a public `city.awsday.org` event site and a private workspace. The global homepage uses the visual style of the Toronto, Victoria and Vancouver city sites and links visitors to those sites while their organizers migrate.
 
+## General applications and invitations
+
+The homepage keeps the organizer request first. Its [sponsor](https://awsday.org/#apply/sponsor), [speaker](https://awsday.org/#apply/speaker) and [volunteer](https://awsday.org/#apply/volunteer) links open separate applications. Each role can cover the whole world or up to 20 regions, countries and cities. A city can be entered before its site exists. Regional and country filters rely on a recognized country in the city record. An unqualified city name matches that name worldwide.
+
+Guests verify each application with a single-use email link that expires in 30 minutes. Confirmation creates only that role and cannot sign someone in or overwrite an existing application. A signed-in applicant can [manage their applications](https://awsday.org/organize/?profile=1) independently. The dashboard groups current event submissions and invitations by role, using a separate chat and files for each submission. A sponsor may upload a private logo while awaiting review. Publishing still requires consent and approval.
+
+On a current published event, reviewers can browse matching general applications for roles they manage, then invite a person by email. The applicant decides whether to share their account address and submit the saved answers. Acceptance creates a normal submitted application for that event in the same transaction that consumes the invitation. It works even when the public call is closed. It leaves event-specific answers and agreements for follow-up. Withdrawing a general application removes it from discovery and invalidates its pending invitations. Existing event submissions are independent.
+
+## Opportunity emails
+
+Applicants choose opportunity emails per role. A confirmed unsubscribe link disables all opportunity emails on that account without withdrawing applications or disabling invitations. The worker combines overlapping matches and checks for new cities, public event dates or date changes, open calls and upcoming events.
+
+The existing scheduled mail worker checks approved public pages every five minutes, continuing large batches on later runs. A new city is eligible for a week after approval for people already subscribed when it joined. Currently open calls, including scheduled openings, link to the matching application forms. Closed or hidden calls have no application link. The reminder uses the public start date, three calendar months before the event in its local time zone. An event first matched inside that window gets a catch-up notice with its actual date. Standalone sites outside the platform do not supply application windows.
+
+Overlapping roles and triggers share an email. The worker rechecks subscription and public record versions when reserving delivery. Ambiguous SES timeouts retain the reservation. Confirmed throttling and server errors allow a later attempt. Deploy the web function and mail worker together using the existing global platform package. The worker uses the existing table, SES sender and timer. In local preview, the server prints codes to its console. Automated tests use a simulated mailbox.
+
 ## Organizer workflow
 
 See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluation plans, email, scheduling, attendee feedback and exports.

@@ -659,3 +659,67 @@ test('browser workflow from city request to participant access and published spe
   assert.equal(await speaker.getByRole('link', { name: /RSVP on Luma/i }).count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test('three separate general applications share one login and one dashboard on mobile', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 35_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const page = await makePage(browser, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const email = 'all-roles@example.com';
+  await page.goto(origin);
+  assert.equal(await page.locator('.hero a[href^="#apply/"]').count(), 0);
+  assert.deepEqual(await page.locator('#opportunities a[href^="#apply/"]').evaluateAll(links => links.map(a => a.hash)),
+    ['#apply/sponsor', '#apply/speaker', '#apply/volunteer']);
+  const modal = page.getByRole('dialog');
+  for (const role of ['sponsor', 'speaker', 'volunteer']) {
+    await page.locator('a[href="#apply/' + role + '"]').click();
+    await modal.getByLabel('Full name').fill('Sam Lee');
+    await modal.getByLabel('Email address').fill(email);
+    if (role === 'sponsor') {
+      await modal.getByLabel('Organization', { exact: true }).fill('Cloud Labs');
+      assert.equal(await modal.getByLabel('Sponsor location 1 type').inputValue(), 'any');
+    } else if (role === 'speaker') {
+      await modal.getByLabel('Talk title').fill('Patterns for reliable queues');
+      await modal.getByLabel('Talk abstract').fill('Design and operate a resilient event queue.');
+      await modal.getByLabel('Speaker location 1 region').selectOption('asia-pacific');
+      await modal.getByText('Add another place', { exact: false }).click();
+      await modal.getByLabel('Speaker location 2 type').selectOption('country');
+      await modal.getByLabel('Speaker location 2 country').selectOption('CA');
+    } else {
+      await modal.getByLabel('Volunteer location 1 city').fill('Brisbane');
+      await modal.getByLabel('Volunteer location 1 country').selectOption('AU');
+    }
+    await modal.locator('[name=consent]').check();
+    for (const width of [320, 390, 768, 1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.ok(await modal.evaluate(node => node.scrollWidth <= node.clientWidth));
+    }
+    await modal.getByText('Send confirmation link').click();
+    await modal.getByText('Check your inbox').waitFor();
+    const mail = mailbox.findLast(msg => msg.to === email);
+    assert.ok(mail.subject.includes(role));
+    const url = mail.body.match(/https:\/\/awsday\.org\/#confirm\/[\w-]{43}/)[0];
+    await modal.getByText('Done').click();
+    await page.goto(url);
+    await modal.getByText('Confirm application', { exact: true }).click();
+    await modal.getByText(/application saved/i).waitFor();
+    await modal.getByText('Done').click();
+  }
+  assert.equal((await page.context().cookies()).length, 0);
+  await page.goto(origin + '/organize/?profile=1');
+  await signIn(page, email);
+  for (const [role, label] of [['sponsor', 'Cloud Labs'], ['speaker', 'Patterns for reliable queues'], ['volunteer', 'Brisbane, Australia']]) {
+    await page.locator('#my-' + role).getByText(label).waitFor();
+  }
+  await page.locator('#my-volunteer').getByText('Edit volunteer application').click();
+  await modal.getByText('Withdraw application', { exact: true }).click();
+  await modal.getByText('Confirm withdrawal').click();
+  await modal.getByText('Application withdrawn').waitFor();
+  await page.goto(origin + '/organize/?profile=1');
+  await page.locator('#my-speaker').waitFor();
+  assert.equal(await page.locator('#my-volunteer').count(), 0);
+  assert.equal(await page.locator('#my-sponsor').count(), 1);
+  assert.deepEqual(errors, []);
+});
