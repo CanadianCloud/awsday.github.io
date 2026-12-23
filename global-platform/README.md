@@ -22,6 +22,10 @@ An account can manage up to three cities as an owner or organizer team member. E
 
 ### After applications arrive
 
+Use **Communications → Compose** for new messages. **Email only** sends to addresses and approved groups through the shared mailbox. **Portal announcement only** posts to one approved group under **Organizer updates**. **Email and portal announcement** also emails that group immediately. Attachments, signatures, drafts and scheduling apply to email-only messages. Replies stay in their original conversation.
+
+Open **Communications → Announcements** for previous posts, delivery status and the option to resume an interrupted send. Keep the tab open while batches are sending. Group leads without shared mailbox access see this history for their own groups and can choose **New announcement**. Archived communications are read only.
+
 Speakers, sponsors and volunteers have **Private chat** on each application, including before a decision. Only the applicant and the committee members managing that group can read it. A participant role grants no mailbox access. A person who also holds a committee role can still use the shared inbox if that role includes Communications.
 
 After midnight in the event’s time zone, the next scheduled run sends one summary per person and event if the committee sent them new chat messages. It combines roles and proposals, with counts, latest message times and links to the relevant portals. The links open the most recent private chat for each role. Chat text stays private. Messages you sent yourself, external group chats, ordinary portal edits and announcements do not trigger a summary. Use the explicit email options for decisions or announcements that need separate delivery.
@@ -60,7 +64,7 @@ Each city has one City Owner. Only the owner or Master Admin can manage the team
 | Speakers | Manage the call, review proposals, schedule accepted talks and communicate with speakers |
 | Sponsors | Review profiles, manage listings, issue contracts, track payments and contact sponsors |
 | Volunteers | Review signups, assign shifts, issue agreements and contact volunteers |
-| Communications | Send updates to any approved group without viewing individual applications |
+| Communications | Use the shared mailbox and post announcements to any approved group without viewing individual applications |
 | Committee operations | Assign duties and manage tasks, meetings and the event-day plan |
 
 The restricted roles are **Evaluator** for assigned ballots, **Read-only committee** for the committee plan and **Developer** for public feeds and embed instructions. Each excludes other responsibilities and access to participant management.

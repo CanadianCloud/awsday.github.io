@@ -18,6 +18,7 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   const slug = 'ottawa';
   const owner = 'owner@example.com';
   const helper = 'helper@example.com';
+  const lead = 'volunteer-lead@example.com';
   const volunteer = 'volunteer@example.com';
   const guest = 'guest@example.com';
   const out = [];
@@ -50,6 +51,7 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   }
   const organizer = await login(owner);
   await organizer.post('team', { slug, email: helper, action: 'add', permissions: ['communications'] });
+  await organizer.post('team', { slug, email: lead, action: 'add', permissions: ['volunteer'] });
   const editor = 'editor@example.com';
   await organizer.post('team', { slug, email: editor, action: 'add', permissions: ['website'] });
   await organizer.post('event', { slug, event: {
@@ -66,6 +68,7 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   const errors = [];
   const attempts = [];
   let session = applicant.cookie;
+  let mailboxRequests = 0;
   let failLoad = true;
   let loseResponse = true;
   page.on('pageerror', error => errors.push(error.message));
@@ -76,6 +79,7 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
     const url = new URL(incoming.url());
     if (url.origin !== origin) return intercepted.abort();
     const mail = url.pathname === '/api/mailbox';
+    if (mail) mailboxRequests++;
     if (mail && failLoad && incoming.method() === 'GET') {
       failLoad = false;
       return intercepted.fulfill({ status: 503, json: { error: 'Test inbox unavailable' } });
@@ -146,6 +150,7 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   await panel.getByText('Conversation assigned.').waitFor();
   await click('Reply');
   assert.equal(await panel.locator('[name=to]').inputValue(), guest);
+  assert.equal(await panel.getByRole('combobox', { name: 'Delivery', exact: true }).count(), 0, 'Private replies cannot become announcements');
   await panel.locator('[name=body]').fill('Yes, meet us at the west entrance.');
   const [leaving] = await Promise.all([
     page.waitForEvent('dialog').then(async dialog => {
@@ -204,6 +209,11 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   await click('Save settings');
   await panel.getByText('Mailbox settings saved.').waitFor();
   await click('Compose');
+  const delivery = page.getByRole('combobox', { name: 'Delivery', exact: true });
+  assert.equal(await delivery.locator('option:checked').innerText(), 'Email only');
+  assert.deepEqual(await delivery.locator('option').allTextContents(), [
+    'Email only', 'Portal announcement only', 'Email and portal announcement',
+  ]);
   await panel.getByText('Select event contacts').click();
   await panel.getByLabel(/Jordan/).check();
   const groups = panel.getByRole('group', { name: 'Email groups', exact: true });
@@ -216,12 +226,21 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   await panel.locator('[type=file]').setInputFiles({
     name: 'briefing.txt', mimeType: 'text/plain', buffer: Buffer.from('West entrance'),
   });
+  await delivery.selectOption('portal');
+  assert.equal(await panel.locator('[name=to], [name=roles], [type=file], [name=timing], .mail-signature').count(), 0);
+  assert.equal(await panel.locator('[name=role]').inputValue(), '', 'Email recipients never select a portal audience');
+  assert.equal(await panel.locator('[name=subject]').inputValue(), 'Volunteer briefing');
+  assert.equal(await panel.locator('[name=body]').inputValue(), 'Please check the shift roster.');
+  await fits(320);
+  await delivery.selectOption('email');
+  assert.equal(await panel.locator('[name=role]').count(), 0);
+  assert.equal(await panel.locator('[name=to]').inputValue(), volunteer);
   await fits(320);
   await click('Save draft');
   await entry('Volunteer briefing').click();
   assert.equal(await panel.locator('[name=to]').inputValue(), volunteer);
   await panel.getByText(/briefing.txt/).waitFor();
-  await panel.getByLabel('Delivery').selectOption('later');
+  await panel.getByRole('combobox', { name: 'Send time', exact: true }).selectOption('later');
   const future = await page.evaluate(() => {
     const date = new Date(Date.now() + 86400000);
     return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -244,6 +263,39 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, volunteer);
   assert.equal(sent[0].from, 'ottawa@awsday.org');
+
+  // A group lead can post to their own participants without accessing any shared mail.
+  await organizer.post('announcement', { slug, role: 'sponsor', subject: 'Sponsor setup', body: 'Meet the exhibits team.' });
+  session = (await login(lead)).cookie;
+  const previousRequests = mailboxRequests;
+  const previousMail = out.length;
+  await page.goto(cityPage);
+  await page.getByRole('button', { name: 'Communications', exact: true }).click();
+  const newAnnouncement = page.getByRole('button', { name: 'New announcement', exact: true });
+  await newAnnouncement.waitFor();
+  assert.equal(await page.getByRole('button', { name: /^(Inbox|Compose|Templates & signature)$/ }).count(), 0);
+  assert.equal(await page.getByText('Sponsor setup', { exact: true }).count(), 0);
+  await newAnnouncement.click();
+  assert.deepEqual(await delivery.locator('option').allTextContents(), [
+    'Portal announcement only', 'Email and portal announcement',
+  ]);
+  assert.equal(await delivery.locator('option:checked').innerText(), 'Portal announcement only');
+  const audience = page.getByRole('combobox', { name: 'Audience' });
+  assert.deepEqual(await audience.locator('option:not([value=""])').allTextContents(), ['Volunteers']);
+  await audience.selectOption({ label: 'Volunteers' });
+  await page.getByLabel('Subject', { exact: true }).fill('Volunteer shifts');
+  await page.getByLabel('Message', { exact: true }).fill('Collect badges at desk three.');
+  await page.getByRole('button', { name: 'Post announcement', exact: true }).click();
+  await page.getByText('Collect badges at desk three.', { exact: true }).waitFor();
+  assert.equal(mailboxRequests, previousRequests, 'A group lead never fetches the shared mailbox');
+  assert.equal(out.length, previousMail, 'Portal-only announcements send no email');
+
+  session = applicant.cookie;
+  await page.goto(cityPage + '&role=volunteer');
+  await page.getByText('Collect badges at desk three.', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Sponsor setup', { exact: true }).count(), 0);
+  assert.equal(await page.getByText('Volunteer briefing', { exact: true }).count(), 0, 'Email-only sends stay out of the portal');
+
   // Simulate the provider returning to the portal root in the same tab.
   session = '';
   let providerSession = organizer.cookie;
