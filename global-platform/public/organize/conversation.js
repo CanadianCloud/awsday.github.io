@@ -20,7 +20,7 @@ export function conversation({ record, workspace, manager, api }) {
   const title = node('summary')
   function label(latest) {
     const incoming = latest && (latest.from === 'applicant') === manager
-    title.textContent = 'Private messages' + (latest ? ' · ' + latest.count + (incoming ? ' · Latest reply from ' +
+    title.textContent = 'Private chat' + (latest ? ' · ' + latest.count + (incoming ? ' · Latest reply from ' +
       (manager ? 'applicant' : 'committee') : '') : '')
   }
   label(conversation)
@@ -62,12 +62,13 @@ export function conversation({ record, workspace, manager, api }) {
   }, field(manager ? 'Message to applicant' : 'Message to the committee', 'message', {
     type: 'textarea', maxLength: 3500, required: true, rows: 3,
   }),
-  manager ? paragraph('The applicant gets up to one update email per day for this event. Your message stays in the portal.', 'helper') : null,
+  manager ? paragraph('Your message stays in this chat. After the event’s local day ends, the applicant gets one summary of new replies across all their roles.', 'helper') : null,
   node('div', { className: 'row' }, button('Send message', { type: 'submit', className: 'button secondary' })))
   const details = node('details', { className: 'editor-options' }, title,
     node('div', { className: 'stack compact' },
       paragraph('Only the applicant and the committee members managing this group can read this conversation.', 'helper'),
       earlier, list, compose, feedback))
+  if (!manager && !archived && conversation) details.dataset.chatAt = conversation.at
   details.addEventListener('toggle', () => {
     if (details.open) {
       feedback.textContent = ''

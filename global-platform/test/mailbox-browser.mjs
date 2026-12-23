@@ -206,7 +206,12 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   await click('Compose');
   await panel.getByText('Select event contacts').click();
   await panel.getByLabel(/Jordan/).check();
-  await panel.getByLabel('Volunteers', { exact: true }).check();
+  const groups = panel.getByRole('group', { name: 'Email groups', exact: true });
+  await groups.getByText(/participants approved at send time/).waitFor();
+  for (const name of ['Volunteers', 'Sponsors', 'Speakers']) {
+    await groups.getByRole('checkbox', { name, exact: true }).waitFor();
+  }
+  await groups.getByRole('checkbox', { name: 'Volunteers', exact: true }).check();
   await panel.getByLabel('Use a template').selectOption({ label: 'Briefing' });
   await panel.locator('[type=file]').setInputFiles({
     name: 'briefing.txt', mimeType: 'text/plain', buffer: Buffer.from('West entrance'),
@@ -241,9 +246,10 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   assert.equal(sent[0].from, 'ottawa@awsday.org');
   // Simulate the provider returning to the portal root in the same tab.
   session = '';
+  let providerSession = organizer.cookie;
   await page.route(origin + '/api/federation', intercepted => {
     if (intercepted.request().method() === 'POST') {
-      session = organizer.cookie;
+      session = providerSession;
       return intercepted.fulfill({ json: { data: { url: '/organize/' } } });
     }
     return intercepted.fulfill({ json: { data: { providers: [{ id: 'google', name: 'Google' }] } } });
@@ -254,5 +260,12 @@ test('committee mailbox handles incoming mail, replies, saved messages and priva
   assert.equal(page.url(), deepLink);
   await page.goto(origin + '/organize/');
   await page.getByText('Your event workspaces', { exact: true }).waitFor();
+  session = '';
+  providerSession = applicant.cookie;
+  await page.goto(origin + '/organize/?city=ottawa&role=volunteer#chat');
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  await page.getByText('Registration opens at nine.', { exact: true }).waitFor();
+  assert.equal(await page.locator('#nav-mailbox').count(), 0);
+  assert.equal(page.url(), origin + '/organize/?city=ottawa&role=volunteer');
   assert.deepEqual(errors, []);
 });

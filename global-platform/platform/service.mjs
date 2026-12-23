@@ -115,7 +115,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
 
   const digest = createDigests({ store, mailer, now, portalUrl, publicDomain });
   const { getPublicEvent, welcomeWrites, rollover, archiveList, readEdition, saveEvent } =
-    createEditions({ store, getOrganizer, now, digest, legacyCities: LEGACY_CITIES });
+    createEditions({ store, getOrganizer, now, legacyCities: LEGACY_CITIES });
   const github = createGitHubPublishing({ store, getCity, getWorkspace, saveEvent });
   const operations = createOperations({ store, getOrganizer, now });
   const common = { store, getCity, getOrganizer, getTeam, teamMember, getPublicEvent, readEdition, auth, now, portalUrl, mailer, publicDomain, digest };
@@ -544,12 +544,11 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     if (current.role === 'sponsor' && body.status !== 'approved' && current.sponsorship) {
       change.sponsorship = { ...current.sponsorship, listed: false };
     }
-    const row = await participants.commit({ ...ctx, publish: !!saved, saved, explicitDecision: body.email === true }, change);
+    const row = await participants.commit({ ...ctx, publish: !!saved, saved }, change);
     const result = showApplication(row, true, user);
     if (body.email === true && current.status !== row.status) {
       if (row.role === 'speaker') {
         result.emailSent = await decisionMail(city, row);
-        if (!result.emailSent) await store.write(digest.application(city, row));
         return result;
       }
       try {
@@ -561,7 +560,6 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
         result.emailSent = true;
       } catch {
         result.emailSent = false;
-        await store.write(digest.application(city, row));
       }
     }
     return result;
@@ -613,8 +611,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       row.delivery.sending = batch.length;
       row.reservedUntil = Date.now() + 60_000;
     }
-    await store.write({ pk, sk, version: existing?.version ?? null, item: row }, ...guards,
-      ...(!existing && !sendEmail ? [digest.group(city, role, 'announcement')] : []));
+    await store.write({ pk, sk, version: existing?.version ?? null, item: row }, ...guards);
     if (batch.length) {
       for (let index = 0; index < batch.length; index += 5) {
         const results = await Promise.allSettled(batch.slice(index, index + 5).map(({ email:to }) => sendMail({
@@ -624,8 +621,6 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
         const sent = results.filter(result => result.status === 'fulfilled').length;
         row.delivery.sent += sent;
         row.delivery.failed += results.length - sent;
-        const failed = results.flatMap((r, i) => r.status === 'rejected' ? [batch[index + i].email] : []);
-        if (failed.length) await store.write(digest.group(city, role, 'announcement', failed));
       }
       delete row.delivery.sending;
       const version = row.version;

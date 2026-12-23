@@ -123,7 +123,7 @@ test('sponsorship contracts preserve issued text, authenticated signatures and p
   const issued = await save(owner, { ...issue, digest, notify: true });
   assert.equal(mail.length, before);
   const pending = await store.list('PORTAL_DIGEST_PENDING');
-  assert.equal(pending.length, count + 1);
+  assert.equal(pending.length, count, 'Issuing an agreement alone does not trigger a chat summary');
   assert.doesNotMatch(JSON.stringify(pending), /Private|2000\.50|applicant@example/);
   await save(owner, { ...payment, amount: '2500' }, 409);
   await save(owner, { ...payment, paid: true });

@@ -250,7 +250,7 @@ export function createMailbox({
       if (ref) writes.push(change(ref.pk, ref.sk, { threadId: id, edition }));
       // Commit the alert with the message and its duplicate check. Replies to a
       // past edition must never notify the current year's committee.
-      if (inbound && edition === editionOf(city)) writes.push(digest.group(city, 'mailbox', 'inbox'));
+      if (inbound && edition === editionOf(city)) writes.push(digest.inbox(city));
       try {
         await store.write(...writes);
         return { id, duplicate: false };

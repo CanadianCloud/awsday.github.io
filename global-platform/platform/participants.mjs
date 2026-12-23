@@ -43,12 +43,16 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
     return { city, guards: [...guards, checkVersion(row)], member: user, applicationId: row.id };
   }
 
-  async function commit({ city, user, row: current, guards, saved, publish, explicitDecision }, changes) {
+  async function commit({ city, user, row: current, guards, saved, publish }, changes) {
     const pk = eventKey(city);
     const row = { ...speakerDecision(changes), version: randomUUID(), updatedAt: now().toISOString() };
     must(Buffer.byteLength(JSON.stringify(row)) < 345_000, 413, 'This application is too large. Reduce the amount of text.');
-    const writes = [{ pk, sk: current.sk, version: current.version, item: row }, ...guards,
-      ...digest.updates(city, current, row, user.email, explicitDecision)];
+    const writes = [{ pk, sk: current.sk, version: current.version, item: row }, ...guards];
+    // A calendar attachment can accompany a chat summary, never trigger one.
+    if (row.role === 'speaker' && row.status === 'approved' && row.slot && !row.spam &&
+        JSON.stringify(current.slot) !== JSON.stringify(row.slot)) {
+      writes.push(digest.schedule(city, row));
+    }
     if (row.role === 'speaker') writes.push(historyWrite(pk, current, row, user, row.updatedAt));
     if (saved) writes.push(checkVersion(saved));
     if (publish) {
@@ -124,7 +128,7 @@ export function createParticipants({ store, getCity, teamMember, getTeam, readEd
       ...guards, checkVersion(row),
       { ...key, version: previous?.version ?? null, item: { version: randomUUID(), count, from, at } },
       { pk: pk + '#THREAD#' + row.id, sk: String(count).padStart(12, '0'), version: null, item: { message, from, email: user.email, at } },
-      ...(manager ? [digest.application(ctx.city, row)] : []),
+      ...(manager ? [digest.chat(ctx.city, row, at)] : []),
     );
     return { count };
   }

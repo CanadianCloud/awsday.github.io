@@ -61,7 +61,7 @@ function statusBadge(status) {
 }
 
 function deliveryText({ total, sent = 0, failed = 0, unknown = 0, pending = 0, sending = 0 }) {
-  if (total === 0) return 'No eligible recipients. Check the approved groups before sending again.'
+  if (total === 0) return 'No eligible recipients. Check the selected email groups before sending again.'
   return [sent + (total ? ' of ' + total : '') + ' sent', failed && failed + ' failed',
     unknown && unknown + ' unconfirmed', sending && sending + ' in progress', pending && pending + ' pending'].filter(Boolean).join(' · ')
 }
@@ -137,8 +137,8 @@ function recipients(draft, contacts) {
     return chosen
   })
   return stack(to, contacts.length ? picker : null,
-    node('fieldset', { className: 'stack compact' }, node('legend', {}, 'Approved groups'),
-      row(groups), helper('Groups include approved participants at send time. Duplicate addresses receive one copy.')))
+    node('fieldset', { className: 'stack compact' }, node('legend', {}, 'Email groups'),
+      row(groups), helper('Each group includes participants approved at send time. We send one copy per email address.')))
 }
 
 function attachmentPicker(files, dirty) {
@@ -474,7 +474,7 @@ export function mailboxPanel({ workspace, api }) {
     })
     replace(mast(item ? 'Edit draft' : draft?.replyTo ? 'Reply' : 'New email', back()),
       draft?.replyTo ? stack(row(review), context) : null,
-      helper('This sends a separate email from the committee. Portal updates are summarized once a day.'), editor)
+      helper('This sends a direct email from the committee, separate from private chat.'), editor)
   }
 
   function modify(item, action, extra = {}) {

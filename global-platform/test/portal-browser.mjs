@@ -271,7 +271,7 @@ test('browser workflow from city request to participant access and published spe
     const signature = organizer.locator('form').filter({ has: organizer.locator('[name=signature]') });
     await signature.locator('[name=signature]').fill('Olivia Organizer');
     await signature.locator('[name=consent]').check();
-    await signature.getByText(/portal link in their next daily update/).waitFor();
+    await signature.getByText(/Send a private chat message/).waitFor();
     assert.equal(await signature.locator('[name=notify]').count(), 0);
     await signature.getByRole('button', { name: 'Sign and send to portal' }).click();
     await organizer.getByText(/Awaiting participant signature/).waitFor();
@@ -315,7 +315,9 @@ test('browser workflow from city request to participant access and published spe
   await organizer.getByText('Check-in desk', { exact: true }).waitFor();
   await countersign(volunteer, 'Val Volunteer');
   await volunteer.getByText('Check-in desk', { exact: true }).waitFor();
-  await volunteer.getByText('Private messages', { exact: true }).click();
+  assert.equal(await volunteer.locator('#nav-mailbox').count(), 0);
+  await volunteer.getByText(/No new messages means no summary/).waitFor();
+  await volunteer.getByText('Private chat', { exact: true }).click();
   await volunteer.getByLabel('Message to the committee').fill('Can I arrive early?');
   await volunteer.getByRole('button', { name: 'Send message' }).click();
   await volunteer.getByText('Message posted.', { exact: true }).waitFor();
@@ -323,7 +325,7 @@ test('browser workflow from city request to participant access and published spe
   await organizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
   await organizer.getByText(/Latest reply from applicant/).click();
   await organizer.getByText('Can I arrive early?', { exact: true }).waitFor();
-  await organizer.getByText(/applicant gets up to one update email per day/).waitFor();
+  await organizer.getByText(/applicant gets one summary of new replies/).waitFor();
   assert.equal(await organizer.getByLabel('Email a link to this portal').count(), 0);
   await organizer.getByLabel('Message to applicant').fill('Yes, please.');
   await organizer.getByRole('button', { name: 'Send message' }).click();
@@ -348,7 +350,8 @@ test('browser workflow from city request to participant access and published spe
   await volunteer.getByText('Registration opens at 08:30.').waitFor();
   assert.equal(await volunteer.evaluate(() => document.documentElement.scrollWidth), 390);
 
-  await volunteer.getByText(/Latest reply from committee/).click();
+  await volunteer.goto(origin + '/organize/?city=halifax&role=volunteer#chat');
+  await volunteer.getByText(/Latest reply from committee/).waitFor();
   await volunteer.getByText('Yes, please.', { exact: true }).waitFor();
   await sponsor.goto('https://halifax.awsday.org/');
   await sponsor.getByRole('link', { name: /express sponsor interest/i }).click();
