@@ -115,7 +115,8 @@ test('browser creates a conditional call, restores a private draft, confirms a c
   const file = owner.waitForEvent('download');
   await owner.getByRole('button', { name: /files as ZIP/ }).click();
   assert.equal((await file).suggestedFilename(), 'ottawa-speaker-files.zip');
-  await owner.getByRole('button', { name: 'Community events', exact: true }).click();
+  await owner.getByRole('button', { name: 'Regular events', exact: true }).click();
+  await owner.getByRole('heading', { name: 'Regular events', exact: true }).waitFor();
   assert.equal(await owner.getByLabel('Meetup start').count(), 0);
   await owner.getByLabel('Calendar or organizer URL').fill('https://www.meetup.com/aws-ottawa/');
   await owner.getByRole('button', { name: 'Add source' }).click();
@@ -135,6 +136,8 @@ test('browser creates a conditional call, restores a private draft, confirms a c
       body: Buffer.from(await response.arrayBuffer()) });
   });
   await publicPage.goto('https://ottawa.awsday.org/');
+  await publicPage.getByRole('heading', { name: 'Regular events', exact: true }).waitFor();
+  assert.equal(await publicPage.getByRole('link', { name: 'Regular events', exact: true }).getAttribute('href'), '#meetups');
   const ticket = publicPage.getByRole('link', { name: 'RSVP on Meetup for Build night' });
   assert.equal(await ticket.getAttribute('href'), 'https://www.meetup.com/aws-ottawa/events/987654/');
   for (const width of [390, 1280]) {

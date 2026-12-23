@@ -27,7 +27,7 @@ A published city with a visible agenda links to `https://<city>.awsday.org/atten
 
 With feedback enabled, print room or session QR codes and review results by session or pseudonymous browser ID. The most recent rating for a session from that browser counts. Clearing device data can reset the ID. Results can be exported as CSV.
 
-Use **Feeds and embeds** for the iframe and public schedule files in JSON, XML, text and iCalendar. Use the print view and choose **Save as PDF** in the browser. For local user group events, connect a public calendar under **Community events**. Edit dates and speaker details on the original platform.
+Use **Feeds and embeds** for the iframe and public schedule files in JSON, XML, text and iCalendar. Use the print view and choose **Save as PDF** in the browser. For local user group events, connect a public calendar under **Regular events**. Edit dates and speaker details on the original platform.
 
 ## Speaker accounts and exports
 

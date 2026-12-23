@@ -843,7 +843,7 @@ function organizerView(workspace) {
     can(workspace, 'speaker') && ['desk', 'Speaker tools'],
     can(workspace, 'speaker') && !archive && ['schedule', 'Schedule builder'],
     (can(workspace, 'speaker') || can(workspace, 'website')) && ['attendee', 'Attendee app'],
-    can(workspace, 'website') && ['meetups', 'Community events'],
+    can(workspace, 'website') && ['meetups', 'Regular events'],
     (!limited || limited === 'reader') && ['operations', 'Committee'],
     (can(workspace, 'website') || limited === 'developer') && ['publish', 'Feeds and embeds'],
     !archive && workspace.canManageTeam && ['years', 'Event years'],

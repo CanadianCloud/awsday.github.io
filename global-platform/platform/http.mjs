@@ -314,7 +314,7 @@ function renderMeetups(plan) {
   const links = plan.links.filter(link => providerFor(link.url)).map(link =>
     '<a rel="noopener noreferrer" href="' + escapeHtml(link.url) + '">' +
       escapeHtml(link.label || 'View events on ' + link.provider) + ' ↗</a>').join('');
-  return '<section class="section content community" id="meetups"><h2>Community events</h2>' +
+  return '<section class="section content community" id="meetups"><h2>Regular events</h2>' +
     (cards.length ? list(cards.slice(0, 5)) : '<p>Find the next user group event on the organizer’s page.</p>') +
     (cards.length > 5 ? '<details><summary>Show ' + (cards.length - 5) + ' more</summary>' + list(cards.slice(5)) + '</details>' : '') +
     '<div class="community-links">' + links + '</div></section>';
@@ -340,7 +340,7 @@ function renderCity({ city, event, archives = [], meetups = null }, { publicDoma
   const rsvpButton = rsvp ? '<a class="button" rel="noopener noreferrer" href="' + escapeHtml(rsvp.url) + '">' +
     rsvp.label + ' <span aria-hidden="true">→</span></a>' : '';
   const community = renderMeetups(meetups);
-  const nav = [[community, 'meetups', 'Community events'], [schedule, 'schedule', 'Schedule'], [speakers, 'speakers', 'Speakers'], [venue, 'venue', 'Venue'],
+  const nav = [[community, 'meetups', 'Regular events'], [schedule, 'schedule', 'Schedule'], [speakers, 'speakers', 'Speakers'], [venue, 'venue', 'Venue'],
     [sponsors, 'sponsors', 'Sponsors'], [photos, 'photos', 'Photos'], [participation, 'get-involved', 'Get involved']]
     .filter(([content]) => Boolean(content))
     .map(([, target, text]) => '<a href="#' + target + '">' + text + '</a>').join('');

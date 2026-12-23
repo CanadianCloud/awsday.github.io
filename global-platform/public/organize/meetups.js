@@ -56,7 +56,7 @@ export function meetupsPanel({ workspace, api, action, refresh, notify }) {
     helper('These records are read-only and do not appear on the community calendar.'),
     node('ul', {}, plan.legacy.map(item => node('li', {}, item.start.replace('T', ' ') + ' · ',
       item.url ? link(item.title, item.url) : item.title)))) : null
-  if (!plan || workspace.archived) return panel('Community events',
+  if (!plan || workspace.archived) return panel('Regular events',
     helper('Manage calendars in the current workspace. Archived Community Days keep their original program.'), old)
   const clock = new Intl.DateTimeFormat('en', {
     timeZone: plan.timezone, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
@@ -73,12 +73,12 @@ export function meetupsPanel({ workspace, api, action, refresh, notify }) {
   const count = plan.sources.length
   const add = count < 6 ? connect(plan, save) : null
   const visible = plan.items.filter(item => !item.hidden)
-  return panel('Community events',
+  return panel('Regular events',
     paragraph('Publish events on your usual platform. Your city page can list them all year, and visitors RSVP on the original site.', 'subtle'),
     count ? node('div', { className: 'visibility' },
       node('strong', {}, live ? 'Visible on your city page' : 'Hidden from visitors'),
-      small(live ? 'Hide community events' : 'Show on city page', () => save({ action: 'mode', enabled: !live },
-        live ? 'Community events hidden.' : 'Community events are now visible.'))) : null,
+      small(live ? 'Hide regular events' : 'Show on city page', () => save({ action: 'mode', enabled: !live },
+        live ? 'Regular events hidden.' : 'Regular events are now visible.'))) : null,
     count ? helper('This setting also applies while the next Community Day is being planned. Calendars carry over to the next year.') : null,
     count ? node('div', { className: 'record-list' }, plan.sources.map(source => sourceView(source, save, clock))) : null,
     count && add ? node('details', { className: 'editor-options' }, node('summary', {}, 'Add another source'), add) : add,

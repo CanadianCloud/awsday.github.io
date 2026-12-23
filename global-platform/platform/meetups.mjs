@@ -101,7 +101,7 @@ export function createMeetups({ store, getCity, getOrganizer, auth, now, fetcher
 
   async function update(user, body) {
     const { city, member, guards } = await getOrganizer(citySlug(body.slug), user);
-    must(permissionsOf(member).includes('website'), 403, 'Website editor access is required for community events.');
+    must(permissionsOf(member).includes('website'), 403, 'Website editor access is required for regular events.');
     checkEdition(city, body);
     const [current, saved] = await Promise.all([store.get(cityKey(city.slug), key), store.get(eventKey(city), 'EVENT')]);
     const plan = current || { enabled: false, sources: [], hidden: [], version: null };

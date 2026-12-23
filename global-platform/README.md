@@ -11,7 +11,7 @@ See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluatio
 3. Set up the event using the web editor. Add the date, time zone, venue and map, external RSVP link, schedule, speaker profiles, sponsors and photo carousel. Upload images from the device or provide public HTTPS links. The browser resizes uploads before saving. Publish to list the city in the directory.
 4. Review volunteer signups, sponsorship interest and session proposals. Publish role-specific instructions and announcements for approved participants. Optionally email the approved members of that role and share a volunteer group-chat link.
 5. Use the role tabs to invite speakers, review sponsor profiles and assign volunteers. Open **Committee** for the shared plan.
-6. Connect the public calendars you use throughout the year in **Community events**.
+6. Connect the public calendars you use throughout the year in **Regular events**.
 
 ### After applications arrive
 
@@ -83,9 +83,9 @@ Follow the [AWS deployment instructions](infra/README.md) to stage the applicati
 
 The apex and `www` hosts on `awsday.ca`, `awsdays.com` and `awsday.net` redirect to the canonical hostname. Existing city subdomains on `awsday.ca` have independent DNS records and retain their event pages and archives. Email DNS records remain in place for `info@awsday.ca`.
 
-## Community events
+## Regular events
 
-In **Community events**, paste a public calendar or organizer URL and choose **Add source**. Review the imported dates, hide any unwanted listings and choose **Show on city page**. Each connected page also has a direct link. If a group publishes unrelated events, set a case-insensitive title filter before adding the source. You can add up to six sources. New sources go live immediately when this section is already visible.
+In **Regular events**, paste a public calendar or organizer URL and choose **Add source**. Review the imported dates, hide any unwanted listings and choose **Show on city page**. Each connected page also has a direct link. If a group publishes unrelated events, set a case-insensitive title filter before adding the source. You can add up to six sources. New sources go live immediately when this section is already visible.
 
 - **Luma** accepts a calendar such as [AWS Vancouver](https://luma.com/awsvan) or its [calendar subscription](https://help.luma.com/p/ical-syncing). A public page lookup resolves the calendar ID once. If Luma changes its page layout, use the calendar's iCal link. Personal subscription links are excluded.
 - **Meetup** accepts a group such as [Vancouver AWS User Group](https://www.meetup.com/vanawsug/). The integration reads the [group events feed](https://help.meetup.com/hc/en-us/articles/39237118960013-Exporting-an-event-to-your-calendar). It never requests the separate RSVP feed. A provider can limit the dates exposed.

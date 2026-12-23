@@ -94,7 +94,8 @@ test('only website editors can connect calendars and the first source needs expl
   await owner('meetups', { slug, action: 'mode', enabled: true, version: null }, 409);
   await edit({ action: 'mode', enabled: true });
   const site = await html();
-  assert.match(site, /href="#meetups"/);
+  assert.match(site, /href="#meetups">Regular events<\/a>/);
+  assert.match(site, /<h2>Regular events<\/h2>/);
   assert.match(site, /AWS &lt;script&gt;Test&lt;\/script&gt;[\s\S]+AWS Build night/);
   assert.match(site, /Show &amp; tell/);
   assert.match(site, /href="https:\/\/luma.com\/labs"/);
