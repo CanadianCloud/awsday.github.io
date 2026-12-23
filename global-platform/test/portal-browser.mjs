@@ -225,6 +225,27 @@ test('browser workflow from city request to participant access and published spe
   assert.ok(mailbox.some(item => item.to === organizerEmail && item.body.includes('/organize/?city=halifax')));
 
   await organizer.goto(origin + '/organize/?city=halifax');
+  const menu = organizer.getByRole('navigation', { name: 'Event management' });
+  await menu.waitFor();
+  assert.deepEqual(await menu.locator('details').evaluateAll(groups => groups.map(group => [
+    group.querySelector('summary').textContent, ...Array.from(group.querySelectorAll('button'), button => button.textContent),
+  ])), [
+    ['Public Facing', 'Event website', 'Schedule builder', 'Meetups', 'Event years'],
+    ['Operations', 'Volunteers', 'Sponsors', 'Committee'],
+    ['Speakers', 'Speaker proposals', 'Speaker tools'],
+  ]);
+  assert.deepEqual(await menu.locator(':scope > button').allTextContents(), [
+    'Communications', 'Updates and email', 'Evaluations', 'Attendee app', 'Feeds and embeds', 'Permissions',
+  ]);
+  assert.equal(await menu.locator('[aria-current="page"]').innerText(), 'Event website');
+  const operations = menu.locator('summary').filter({ hasText: 'Operations' });
+  await operations.press('Enter');
+  assert.equal(await menu.getByText('Volunteers', { exact: true }).isVisible(), false);
+  await menu.getByRole('button', { name: 'Speaker tools' }).click();
+  assert.equal(await menu.locator(':focus[aria-current="page"]').innerText(), 'Speaker tools');
+  assert.equal(await menu.getByText('Volunteers', { exact: true }).isVisible(), false);
+  await operations.press('Space');
+  await menu.getByRole('button', { name: 'Event website' }).click();
   await organizer.getByLabel('Start date', { exact: true }).fill('2027-04-01');
   await organizer.getByLabel('Event timezone').fill('America/Halifax');
   await organizer.getByLabel('Event title').fill('AWS Community Day Halifax');
@@ -438,11 +459,12 @@ test('browser workflow from city request to participant access and published spe
   await master.getByRole('link', { name: /Halifax.*Master Admin/ }).waitFor();
   await master.getByRole('link', { name: 'Review city requests' }).click();
   await master.getByRole('link', { name: 'Manage Halifax' }).click();
-  await master.getByRole('button', { name: 'Organizer team' }).click();
+  await master.getByRole('button', { name: 'Permissions', exact: true }).click();
   await master.getByRole('button', { name: 'Add Co-organizer' }).waitFor();
   assert.equal(await master.getByRole('button', { name: /Transfer ownership/ }).count(), 0);
 
-  await organizer.getByRole('button', { name: 'Organizer team' }).click();
+  await organizer.getByRole('button', { name: 'Permissions', exact: true }).click();
+  await organizer.getByRole('heading', { name: 'Permissions', exact: true }).waitFor();
   await organizer.getByLabel('Co-organizer email address').fill(coOrganizerEmail);
   await organizer.getByRole('button', { name: 'Add Co-organizer' }).click();
   const transfer = organizer.getByRole('button', { name: 'Transfer ownership to ' + coOrganizerEmail });
@@ -452,7 +474,7 @@ test('browser workflow from city request to participant access and published spe
   await coOrganizer.goto(origin + '/organize/?city=halifax');
   await signIn(coOrganizer, coOrganizerEmail);
   await coOrganizer.getByRole('button', { name: 'Update public site' }).waitFor();
-  await coOrganizer.getByRole('button', { name: 'Organizer team' }).click();
+  await coOrganizer.getByRole('button', { name: 'Permissions', exact: true }).click();
   await coOrganizer.getByText('Co-organizer', { exact: true }).waitFor();
   assert.equal(await coOrganizer.getByRole('button', { name: /Transfer ownership|Add Co-organizer|Remove Co-organizer/ }).count(), 0);
 
@@ -467,7 +489,7 @@ test('browser workflow from city request to participant access and published spe
   assert.equal(await organizer.getByRole('button', { name: 'Add Co-organizer' }).count(), 0);
   await coOrganizer.reload();
   await coOrganizer.getByRole('heading', { name: 'City Owner workspace' }).waitFor();
-  await coOrganizer.getByRole('button', { name: 'Organizer team' }).click();
+  await coOrganizer.getByRole('button', { name: 'Permissions', exact: true }).click();
   await coOrganizer.getByRole('button', { name: 'Transfer ownership to ' + organizerEmail }).waitFor();
   assert.equal(await coOrganizer.evaluate(() => document.documentElement.scrollWidth), 390);
 
@@ -482,6 +504,7 @@ test('browser workflow from city request to participant access and published spe
   await coOrganizer.getByText('Committee responsibilities updated.').waitFor();
   await organizer.reload();
   await organizer.getByText('Val Volunteer', { exact: true }).waitFor();
+  assert.deepEqual(await menu.locator('summary').allTextContents(), ['Operations']);
   for (const name of ['Event website', 'Sponsors', 'Speaker proposals', 'Event years']) {
     assert.equal(await organizer.getByRole('button', { name, exact: true }).count(), 0);
   }
@@ -528,6 +551,9 @@ test('browser workflow from city request to participant access and published spe
   await coOrganizer.getByRole('button', { name: 'Event years' }).click();
   await coOrganizer.getByRole('link', { name: 'View records' }).click();
   await coOrganizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
+  const archiveMenu = coOrganizer.getByRole('navigation', { name: 'Event management' });
+  assert.deepEqual(await archiveMenu.locator('details').first().locator('button').allTextContents(), ['Event archive', 'Meetups']);
+  assert.equal(await archiveMenu.getByRole('button', { name: 'Permissions' }).count(), 0);
   await coOrganizer.getByText('Val Volunteer', { exact: true }).waitFor();
   assert.equal(await coOrganizer.getByRole('button', { name: 'Save review' }).count(), 0);
   await speaker.goto('https://halifax.awsday.org/');
