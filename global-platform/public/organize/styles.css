@@ -176,6 +176,41 @@ fieldset > legend { padding-inline: .4rem; }
 .record { border: 1px solid var(--border); border-radius: 1rem; padding: 1rem; background: #fffefa; }
 .record time { color: var(--muted); font-size: .9rem; }
 .review-form { border-top: 1px solid var(--border); padding-top: 1rem; }
+.volunteer-decision { border: 0; padding: 0; }
+.volunteer-decision legend { padding: 0; margin-bottom: .4rem; }
+.volunteer-decision .row { gap: .5rem; }
+.volunteer-decision .field-check {
+  min-height: 2.75rem; align-items: center; padding: .5rem .8rem;
+  border: 1px solid #84988b; border-radius: .7rem; cursor: pointer;
+}
+.volunteer-decision input { margin: 0; cursor: pointer; }
+@media (forced-colors: none) {
+  .volunteer-decision input {
+    appearance: none; display: grid; place-items: center; border: 1px solid #84988b; border-radius: .3rem;
+    color: inherit; background: white;
+  }
+  .volunteer-decision input:checked { background: currentColor; border-color: currentColor; }
+  .volunteer-decision input:checked::before {
+    content: ''; width: .4rem; height: .72rem; border: solid white; border-width: 0 .15rem .15rem 0;
+    transform: translateY(-.08rem) rotate(45deg);
+  }
+}
+.volunteer-decision label:has(:checked) { background: var(--green-soft); border-color: var(--green); }
+.volunteer-decision label:has([value=declined]:checked) { color: var(--red); background: #fff0ea; border-color: var(--red); }
+.decision-send { display: flex; align-items: center; gap: .5rem; }
+.decision-send label { min-width: 0; cursor: pointer; }
+.decision-send input { margin-left: 0; flex: none; }
+.decision-info {
+  flex: none; width: 2.25rem; height: 2.25rem; border-radius: 50%; border: 1px solid var(--green);
+  color: var(--green); background: white; font: bold 1.2rem Georgia, serif;
+}
+.decision-info:hover { background: var(--green-soft); }
+.decision-info:disabled, form:has(.volunteer-decision) .button:disabled { opacity: .55; cursor: not-allowed; }
+.decision-dialog { width: min(42rem, calc(100% - 1.5rem)); max-height: 92dvh; color: var(--dark); }
+.decision-dialog::backdrop { background: rgb(10 39 29 / 55%); }
+.decision-dialog textarea[name=subject] { min-height: 3rem; field-sizing: content; }
+.decision-dialog textarea[name=body] { min-height: 10rem; field-sizing: content; max-height: 48dvh; }
+.decision-dialog .row { gap: .6rem; }
 .record-list { display: grid; gap: .75rem; }
 .thread-list { list-style: none; margin: 0; padding: 0; max-height: 23rem; overflow-y: auto; }
 .thread-list:empty { display: none; }

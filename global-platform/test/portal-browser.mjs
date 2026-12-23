@@ -70,6 +70,79 @@ async function signIn(page, email) {
   await page.getByRole('button', { name: 'Sign out' }).waitFor();
 }
 
+async function reviewVolunteer(page) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const review = page.locator('form').filter({ has: page.locator('input[name=status][type=radio]') });
+  const approved = review.getByRole('radio', { name: 'Approved' });
+  const rejected = review.getByRole('radio', { name: 'Rejected' });
+  const send = review.getByRole('checkbox', { name: 'Send the decision by email now' });
+  const preview = review.getByRole('button', { name: 'Preview and edit decision email' });
+  const dialog = page.getByRole('dialog');
+  const subject = dialog.getByLabel('Subject');
+  const message = dialog.getByLabel('Message');
+  const save = dialog.getByRole('button', { name: 'Save changes' });
+  const requests = [];
+  const track = request => {
+    if (request.url() === origin + '/api/review' && request.method() === 'POST') requests.push(request);
+  };
+  page.on('request', track);
+  const before = mailbox.length;
+  assert.equal(await page.locator('select[name=status]').count(), 0);
+  assert.equal(await review.getByRole('button', { name: 'Save review' }).count(), 0);
+  assert.ok(await preview.isDisabled());
+  assert.ok(await review.getByRole('button', { name: 'Submit', exact: true }).isDisabled());
+  assert.equal(await send.isChecked(), false);
+  await review.getByLabel('Private review notes').fill('Private reason for selecting Val');
+  await rejected.check();
+  await preview.click();
+  assert.ok((await dialog.innerText()).includes(volunteerEmail));
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const rejection = await message.inputValue();
+  assert.ok(rejection.trim());
+  assert.doesNotMatch(rejection, /Private reason/);
+  await message.fill('  ');
+  await save.click();
+  assert.ok(await dialog.isVisible());
+  await dialog.getByRole('button', { name: 'Reset to template' }).click();
+  assert.equal(await message.inputValue(), rejection);
+  await message.fill('One-off rejection');
+  await save.click();
+
+  await approved.check();
+  assert.equal(await rejected.isChecked(), false);
+  await preview.click();
+  const approval = await message.inputValue();
+  assert.ok(approval.trim() && approval !== rejection);
+  assert.doesNotMatch(approval, /Private reason|One-off rejection/);
+  await message.fill('Discard this edit');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await preview.click();
+  assert.equal(await message.inputValue(), approval);
+  await subject.fill('Welcome to the Halifax team');
+  await message.fill('Hi Val,\n\nSee you at registration!');
+  await save.click();
+  await send.check();
+  await rejected.check();
+  assert.equal(await send.isChecked(), false);
+  await preview.click();
+  assert.equal(await message.inputValue(), 'One-off rejection');
+  await page.keyboard.press('Escape');
+  await approved.check();
+  await send.check();
+  assert.equal(requests.length, 0);
+  assert.equal(mailbox.length, before);
+  await review.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.getByText('Assign a volunteer shift', { exact: true }).waitFor();
+  page.off('request', track);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(mailbox.slice(before).map(({ to, subject, body }) => ({ to, subject, body })), [
+    { to: volunteerEmail, subject: 'Welcome to the Halifax team', body: 'Hi Val,\n\nSee you at registration!' },
+  ]);
+  assert.equal(await review.getByLabel('Private review notes').inputValue(), 'Private reason for selecting Val');
+  await page.setViewportSize(viewport);
+}
+
 test('homepage navigation, featured city links and search work with the published directory', {
   skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 30_000,
 }, async t => {
@@ -276,13 +349,11 @@ test('browser workflow from city request to participant access and published spe
   await organizer.reload();
   await organizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
   await organizer.getByText('Val Volunteer', { exact: true }).waitFor();
-  const review = organizer.locator('form').filter({ has: organizer.locator('select[name=status]') }).first();
-  await review.locator('select[name=status]').selectOption('approved');
-  await review.getByRole('button', { name: /save|update/i }).click();
-  await organizer.getByText('Approved', { exact: true }).first().waitFor();
+  await reviewVolunteer(organizer);
 
   await volunteer.reload();
   await volunteer.getByText('Meet at the west door at 08:00.').waitFor();
+  assert.doesNotMatch(await volunteer.content(), /Private reason for selecting Val/);
   assert.equal(await volunteer.locator('a[href="https://chat.whatsapp.com/halifax"]').count(), 1);
 
   await organizer.getByText('Assign a volunteer shift', { exact: true }).click();
@@ -529,7 +600,9 @@ test('browser workflow from city request to participant access and published spe
   await coOrganizer.getByRole('link', { name: 'View records' }).click();
   await coOrganizer.getByRole('button', { name: 'Volunteers', exact: true }).click();
   await coOrganizer.getByText('Val Volunteer', { exact: true }).waitFor();
-  assert.equal(await coOrganizer.getByRole('button', { name: 'Save review' }).count(), 0);
+  await coOrganizer.getByText('Private reason for selecting Val').waitFor();
+  assert.equal(await coOrganizer.getByRole('radio', { name: 'Approved' }).count(), 0);
+  assert.equal(await coOrganizer.getByRole('button', { name: 'Preview and edit decision email' }).count(), 0);
   await speaker.goto('https://halifax.awsday.org/');
   await speaker.getByText('Coming soon', { exact: true }).waitFor();
   await speaker.locator('footer a[href$="/past-events/2027/"]').click();

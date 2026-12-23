@@ -10,6 +10,7 @@ import { createGitHubPublishing } from './github.mjs';
 import { createPhotos } from './photos.mjs';
 import { createOperations } from './operations.mjs';
 import { createParticipants, showApplication } from './participants.mjs';
+import { volunteerEmail, subjectLimit, messageLimit } from '../public/organize/volunteer-email.js';
 import { createCfp } from './cfp.mjs';
 import { createAttendees } from './attendee.mjs';
 import { createEvaluations } from './evaluations.mjs';
@@ -430,6 +431,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     must(organizer || event?.published || mine.length, 404, 'This event has not been published yet.');
     const approved = new Set(mine.filter(a => a.status === 'approved' && !a.withdrawnAt).map(a => a.role));
     const manages = role => permissions.includes(role);
+    const volunteerNotes = permissionsOf(team.find(person => person.email === user.email)).includes('volunteer');
     const canMessage = role => manages(role) || permissions.includes('communications');
     const ctx = { city, pk, user, member, archived, edition, applicationRows, event };
     const address = manages('communications') && cityMailAddress(slug);
@@ -474,8 +476,9 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       mailbox: address ? { address, unread } : undefined,
       owner: member?.role === 'owner', masterAdmin: user.masterAdmin, canManageTeam,
       ownershipVersion: canManageTeam ? city.version : undefined, team, operations: plan,
+      volunteerReview: manages('volunteer') ? { notes: volunteerNotes, url: portalUrl(slug, 'volunteer') } : undefined,
       applications: applicationRows.filter(row => (manages(row.role) && !conflicted(row, user.email)) || row.email === user.email)
-        .map(row => ({ ...showApplication(row, manages(row.role), user), conversation: conversations.get(row.id) }))
+        .map(row => ({ ...showApplication(row, manages(row.role), user, volunteerNotes), conversation: conversations.get(row.id) }))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       announcements: noticeRows.filter(row => canMessage(row.role) || approved.has(row.role))
         .map(row => showNotice(row, canMessage(row.role))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -521,6 +524,41 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     return showApplication(row, false, user);
   }
 
+  async function reviewVolunteer(ctx) {
+    const { city, row: current, user, body, volunteerNotes } = ctx;
+    must(['approved', 'declined'].includes(body.status), 400, 'Choose Approved or Rejected.');
+    must(body.notes === undefined || volunteerNotes, 403, 'Only the event owner and volunteer committee can edit private notes.');
+    const notes = body.notes === undefined ? current.notes : text(body.notes, 'review notes', 2500);
+    let message;
+    if (body.email === true) {
+      // Older callers omit the version. Allow only a first, unedited decision
+      // in that case, so replaying a request cannot resend or reverse it.
+      const firstDecision = ['submitted', 'shortlisted'].includes(current.status) && body.decisionEmail === undefined;
+      must(body.version === current.version || firstDecision, 409, 'Refresh the application before sending a decision.');
+      const draft = body.decisionEmail === undefined
+        ? volunteerEmail(body.status, current.name, city.name, portalUrl(city.slug, 'volunteer'))
+        : body.decisionEmail;
+      must(draft?.status === body.status, 400, 'Preview the email for the selected decision.');
+      const subject = text(draft.subject, 'email subject', subjectLimit, true);
+      must(!/[\x00-\x1f\x7f]/.test(subject), 400, 'Enter a single line for the email subject.');
+      message = { to: current.email, subject, body: text(draft.body, 'email message', messageLimit, true) };
+    }
+
+    // The checkbox controls all decision mail. Never queue a generic status
+    // notification, store the one-off draft on the application, or retry by digest.
+    const row = await participants.commit({ ...ctx, explicitDecision: true }, { ...current, status: body.status, notes });
+    const result = showApplication(row, true, user, volunteerNotes);
+    if (message) {
+      try {
+        await sendMail(message, { city, role: 'volunteer', kind: 'Decision' });
+        result.emailSent = true;
+      } catch {
+        result.emailSent = false;
+      }
+    }
+    return result;
+  }
+
   async function review(user, body) {
     const slug = citySlug(body.slug);
     const ctx = await participants.access(user, body);
@@ -531,10 +569,11 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     must(STATUSES.has(body.status) && (current.role === 'speaker' || body.status !== 'waitlisted'), 400, 'Choose a valid application status.');
     must(!current.spam || body.status === 'declined', 409, 'Release this submission from the spam folder first.');
     must(!current.withdrawnAt || body.status !== 'approved' || current.status === 'approved', 409, 'This submission was withdrawn.');
+    if (current.role === 'volunteer') return reviewVolunteer(ctx);
     const score = body.score === undefined ? current.score ?? null : body.score;
     must(score === null || (Number.isFinite(score) && score >= 0 && score <= 5), 400, 'Use a score between 0 and 5.');
     const notes = body.notes === undefined ? current.notes : text(body.notes, 'review notes', 2500);
-    const publish = current.role !== 'volunteer' && current.status !== body.status &&
+    const publish = current.status !== body.status &&
       (current.status === 'approved' || body.status === 'approved');
     const saved = publish && await store.get(pk, 'EVENT');
     const change = { ...current, score, notes, status: body.status };
