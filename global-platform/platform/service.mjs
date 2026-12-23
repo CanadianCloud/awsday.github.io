@@ -19,6 +19,9 @@ import { createExports } from './exports.mjs';
 import { createMeetups } from './meetups.mjs';
 import { createDemo } from './demo.mjs';
 import { createMailbox } from './mailbox.mjs';
+import { alertPlaces } from './alert-places.mjs';
+import { createSubscriptions } from './alert-subscriptions.mjs';
+import { createOpportunityAlerts } from './opportunity-alerts.mjs';
 import { createDigests } from './digest.mjs';
 import { cityMailAddress } from './mail-address.mjs';
 import { createMailBucket, createMailFiles } from './mail-files.mjs';
@@ -113,6 +116,8 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     return url.href;
   }
 
+  const subscriptions = createSubscriptions({ store, mailer, auth, loginSecret, now });
+  const alerts = createOpportunityAlerts({ store, mailer, now, portalUrl, publicDomain });
   const digest = createDigests({ store, mailer, now, portalUrl, publicDomain });
   const { getPublicEvent, welcomeWrites, rollover, archiveList, readEdition, saveEvent } =
     createEditions({ store, getOrganizer, now, digest, legacyCities: LEGACY_CITIES });
@@ -251,7 +256,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     must(Number.isFinite(Date.parse(createdAt)) && new Date(createdAt).toISOString() === createdAt, 400, 'Enter a valid submission date.');
     const city = {
       slug, name, country: '', sourceApplicationId, email, ownerEmail: email, status: 'approved',
-      createdAt, decidedAt: currentTime(), version: randomUUID(),
+      createdAt, decidedAt: now().toISOString(), version: randomUUID(),
     };
     try {
       await store.write(
@@ -288,7 +293,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       return result;
     }
     must(current.status === 'pending', 409, 'That city request has already been decided.');
-    const row = { ...current, status, decidedAt: currentTime(), version: randomUUID() };
+    const row = { ...current, status, decidedAt: now().toISOString(), version: randomUUID() };
     await store.write(
       { pk: CITY_INDEX, sk: slug, version: current.version, item: row },
       { pk: userKey(row.email), sk: `REQUEST#${slug}`, item: row },
@@ -640,6 +645,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       const url = new URL(request.url);
       if (request.method === 'GET') {
         switch (url.pathname) {
+          case '/api/alerts': return json({ data: alertPlaces });
           case '/api/cities': {
             const cities = (await store.list(PUBLISHED_INDEX)).map(directoryEntry)
               .sort((a, b) => a.name.localeCompare(b.name));
@@ -705,6 +711,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
       const body = await readJson(request, url.pathname === '/api/mail-attachment' ? 2_810_000 :
         url.pathname === '/api/mailbox' ? 370_000 : ['/api/photo', '/api/cfp'].includes(url.pathname) ? 370_000 : 120_000);
       switch (url.pathname) {
+        case '/api/alerts': return json({ data: await subscriptions.act(body, clientIp) });
         case '/api/login': return json({ data: await auth.login(body, clientIp) });
         case '/api/federation': {
           must(url.origin === 'https://' + publicDomain, 403, 'Use the AWS Day organizer portal for sign-in.');
@@ -761,7 +768,7 @@ export function createService({ store, mailer, mailObjects, admins = [], masterA
     }
   }
 
-  return { handle, mailbox, digest, mailFiles, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto,
+  return { handle, mailbox, digest, alerts, mailFiles, getPublicEvent, registerApprovedCity, publishGitHub: github.publish, getPhoto: photos.getPhoto,
     attendeeRoute: attendees.route, meetups: meetups.publicList };
 }
 

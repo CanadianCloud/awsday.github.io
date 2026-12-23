@@ -32,6 +32,10 @@ export function createMemoryStore() {
         .sort((a, b) => a.sk.localeCompare(b.sk))
         .map((row) => structuredClone(row));
     },
+    async page(pk, after, limit) {
+      const remaining = (await this.list(pk)).filter(item => !after || item.sk > after);
+      return { items: remaining.slice(0, limit), more: remaining.length > limit };
+    },
     async write(...writes) {
       transact(writes);
     },
@@ -70,6 +74,17 @@ export async function createDynamoStore(tableName) {
         ConsistentRead: true,
       }));
       return result.Item ?? null;
+    },
+    async page(pk, after, limit) {
+      const result = await client.send(new dynamo.QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: 'pk = :pk',
+        ExpressionAttributeValues: { ':pk': pk },
+        ExclusiveStartKey: after ? { pk, sk: after } : undefined,
+        ConsistentRead: true,
+        Limit: limit,
+      }));
+      return { items: result.Items ?? [], more: !!result.LastEvaluatedKey };
     },
     async list(pk, prefix = '') {
       const items = [];
@@ -148,7 +163,7 @@ export async function createSesMailer(fromEmail) {
   return {
     async send(message) {
       const payload = sesMessage(fromEmail, message);
-      if (message.from) {
+      if (message.from || message.opportunityAlert) {
         const start = Math.max(Date.now(), availableAt);
         availableAt = start + 125;
         if (start > Date.now()) await delay(start - Date.now());

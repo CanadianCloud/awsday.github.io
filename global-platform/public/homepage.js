@@ -6,6 +6,7 @@ const slides = document.querySelectorAll(".hero-art img");
 const locationLink = document.querySelector(".location");
 const search = document.querySelector(".city-search input");
 const statusText = document.querySelector(".search-status");
+const citySuggestion = document.querySelector(".city-suggestion");
 let current = 0;
 
 function closeMenu() {
@@ -58,7 +59,8 @@ function filterCities() {
   }
   statusText.textContent = !query ? "" : matches
     ? `${matches} city ${matches === 1 ? "site" : "sites"} found`
-    : "No city sites found. Try a different city or country.";
+    : "No city sites found.";
+  citySuggestion.hidden = !query || matches !== 0;
 }
 
 search.parentElement.hidden = false;

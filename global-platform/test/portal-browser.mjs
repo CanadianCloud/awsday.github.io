@@ -537,3 +537,55 @@ test('browser workflow from city request to participant access and published spe
   assert.equal(await speaker.getByRole('link', { name: /RSVP on Luma/i }).count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test('phone signup verifies email and keeps sponsor, speaker and volunteer locations independent', {
+  skip: !playwrightPath && !process.env.AWS_DAY_BROWSER_TEST, timeout: 30_000,
+}, async t => {
+  const { chromium } = await import(playwrightPath ? pathToFileURL(playwrightPath).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.AWS_DAY_CHROME, headless: true });
+  t.after(() => browser.close());
+  const page = await makePage(browser, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  await page.goto(origin);
+  await page.locator('.hero a[href="#alerts/sponsor"]').click();
+  const modal = page.getByRole('dialog');
+  assert.equal(await modal.getByLabel('Sponsor location 1 type').inputValue(), 'any');
+  await modal.getByRole('checkbox', { name: 'Speaker' }).check();
+  await modal.getByLabel('Speaker location 1 region').selectOption('asia-pacific');
+  await modal.getByText('Add another place', { exact: false }).click();
+  await modal.getByLabel('Speaker location 2 type').selectOption('country');
+  await modal.getByLabel('Speaker location 2 country').selectOption('CA');
+  await modal.getByRole('checkbox', { name: 'Volunteer' }).check();
+  await modal.getByLabel('Volunteer location 1 city').fill('Brisbane');
+  await modal.getByLabel('Volunteer location 1 country').selectOption('AU');
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await modal.evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  const email = 'all-roles@example.com';
+  await modal.getByLabel('Email address').fill(email);
+  await modal.getByText('Email me a code').click();
+  const code = modal.getByLabel('Verification code');
+  await code.waitFor();
+  const mail = mailbox.findLast(msg => msg.to === email);
+  await code.fill(mail.body.match(/\b\d{8}\b/)[0]);
+  const saved = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/alerts') &&
+    r.postDataJSON().action === 'save');
+  await modal.getByText('Verify and subscribe').click();
+  await modal.getByText('Your alerts are on').waitFor();
+  assert.deepEqual((await saved).postDataJSON().preferences, {
+    roles: {
+      sponsor: [{ type: 'any' }],
+      speaker: [{ type: 'region', id: 'asia-pacific' }, { type: 'country', id: 'CA' }],
+      volunteer: [{ type: 'city', name: 'Brisbane', country: 'AU' }],
+    },
+    triggers: ['city', 'open', 'reminder'],
+  });
+  await modal.getByText('Done').click();
+  await page.locator('a[href="#alerts/volunteer"]').click();
+  await modal.getByLabel('Volunteer location 1 city').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByText('Manage alerts').click();
+  await modal.getByLabel('Email address').waitFor();
+  assert.equal((await page.context().cookies()).length, 0);
+  assert.deepEqual(errors, []);
+});

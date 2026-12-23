@@ -77,8 +77,9 @@ async function load() {
 export async function runWorker(event, services, remaining = () => 105000) {
   if (event?.source === 'aws.events' && event['detail-type'] === 'Scheduled Event') {
     const mailbox = await services.mailbox.tick({ deadline: Date.now() + Math.min(38000, remaining() - 10000) });
-    const digest = await services.digest.flush({ limit: 100, deadline: Date.now() + remaining() - 7000 });
-    return { mailbox, digest };
+    const digest = await services.digest.flush({ limit: 100, deadline: Date.now() + remaining() - 25000 });
+    const alerts = await services.alerts.flush({ deadline: Date.now() + remaining() - 5000 });
+    return { mailbox, digest, alerts };
   }
   if (!Array.isArray(event?.Records) || !event.Records.length || !event.Records.every(r => r.eventSource === 'aws:ses' && r.ses?.receipt)) {
     throw new Error('Unsupported mail worker invocation.');

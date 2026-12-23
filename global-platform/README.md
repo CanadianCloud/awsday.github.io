@@ -2,6 +2,16 @@
 
 AWS Day gives local AWS community organizers a public `city.awsday.org` event site and a private workspace. The global homepage uses the visual style of the Toronto, Victoria and Vancouver city sites and links visitors to those sites while their organizers migrate.
 
+## Opportunity alerts
+
+The homepage keeps the city request first. The [sponsor](https://awsday.org/#alerts/sponsor), [speaker](https://awsday.org/#alerts/speaker) and [volunteer](https://awsday.org/#alerts/volunteer) links preselect worldwide, region and city respectively. Each role can follow up to 20 places or the whole world. A city can be entered before the organizers request a site. Country and region filters need a recognized country in the city record. A city name without a country matches that name worldwide.
+
+Subscribers confirm an email code and can [manage alerts](https://awsday.org/#alerts/manage) without a portal session. Preferences belong to the verified address and stay private. Subscribing never submits an application. An unsubscribe link opens a confirmation page and only the confirmation button changes the subscription.
+
+The existing scheduled mail worker checks approved public pages every five minutes, continuing large batches on later runs. A new city is eligible for a week after approval for people already subscribed when it joined. Currently open calls, including scheduled openings, link to the matching application forms. Closed or hidden calls have no application link. The reminder uses the public start date, three calendar months before the event in its local time zone. An event first matched inside that window gets a catch-up notice with its actual date. Standalone sites outside the platform do not supply application windows.
+
+Overlapping roles and triggers share an email. The worker rechecks subscription and public record versions when reserving delivery. Ambiguous SES timeouts retain the reservation. Confirmed throttling and server errors allow a later attempt. Deploy the web function and mail worker together using the existing global platform package. The worker uses the existing table, SES sender and timer. In local preview, the server prints codes to its console. Automated tests use a simulated mailbox.
+
 ## Organizer workflow
 
 See the [speaker and attendee guide](SPEAKER-GUIDE.md) for form setup, evaluation plans, email, scheduling, attendee feedback and exports.
