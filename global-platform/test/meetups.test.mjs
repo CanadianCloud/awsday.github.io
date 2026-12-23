@@ -84,8 +84,10 @@ test('a conflict or DST gap rejects the whole batch, and rollover separates edit
   await website('meetups', { ...first, url: 'data:text/html,test' }, 400);
   await website('meetups', { ...first, count: 25 }, 400);
   await website('meetups', { ...first, talks: ['private'] }, 400);
+  // Winnipeg skipped 02:10 on 9 March 2025. Use a recorded gap so this
+  // test does not depend on the runtime's forecast for future clock changes.
   await website('meetups', {
-    ...first, repeat: 'weekly', start: '2027-03-07T02:10', end: '2027-03-07T03:40',
+    ...first, repeat: 'weekly', start: '2025-03-02T02:10', end: '2025-03-02T03:40',
   }, 400);
   assert.deepEqual((await owner(workspace)).meetups.items, []);
   const result = await website('meetups', first);
